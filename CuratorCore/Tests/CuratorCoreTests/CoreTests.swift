@@ -92,7 +92,8 @@ final class CoreTests: XCTestCase {
         let own = Grade(pixels: pixels(0.5, 0.5, 0.9))
         let cube = GradeShift(from: own, toward: [Grade(pixels: pixels(0.9, 0.5, 0.2))], strength: 0).cube(size: 4)
         XCTAssertEqual(cube.count, 4 * 4 * 4 * 4)
-        XCTAssertEqual(Array(cube[4..<8]), [1.0 / 3, 0, 0, 1], accuracy: 0.01) // red changes first
+        let second: [Float] = [1.0 / 3, 0, 0, 1] // red changes first
+        assertClose(Array(cube[4..<8]), second, accuracy: 0.01)
     }
 
     // MARK: Sets
@@ -233,7 +234,7 @@ final class CoreTests: XCTestCase {
     }
 }
 
-func XCTAssertEqual(_ x: [Float], _ y: [Float], accuracy: Float, file: StaticString = #filePath, line: UInt = #line) {
+func assertClose(_ x: [Float], _ y: [Float], accuracy: Float, file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertEqual(x.count, y.count, file: file, line: line)
     for (a, b) in zip(x, y) { XCTAssertEqual(a, b, accuracy: accuracy, file: file, line: line) }
 }
