@@ -46,9 +46,17 @@ enum Library {
         // These two modes answer exactly once.
         return await withCheckedContinuation { done in
             PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, _ in
-                done.resume(returning: image)
+                done.resume(returning: image.map(upright))
             }
         }
+    }
+
+    /// Cropping and measuring work on the raw pixels, so they have to be the right way up.
+    private static func upright(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up else { return image }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in image.draw(at: .zero) }
     }
 
     /// The whole photo with its edits, for exporting.

@@ -15,11 +15,12 @@ struct Photo: View {
     private static let cache = NSCache<NSString, UIImage>()
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(placeholder)
+        Rectangle().fill(placeholder).overlay {
             if let picture = shown ?? image { Image(uiImage: picture).resizable().scaledToFill() }
             if isMissing { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) }
         }
+        .clipped()
+        .contentShape(.rect)
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isImage)
@@ -44,7 +45,7 @@ struct Photo: View {
                 if !Task.isCancelled { isMissing = image == nil }
                 return
             }
-            let focus = CGPoint(x: CGFloat(traits?.focusX ?? 0.5), y: CGFloat(traits?.focusY ?? 0.5)), format = format
+            let focus = CGPoint(x: CGFloat(traits?.focusX ?? 0.5), y: CGFloat(traits?.focusY ?? 0.5)), format = self.format
             let cropped = await Task.detached { Self.crop(found, to: format, focus: focus) }.value
             Self.cache.setObject(cropped, forKey: key)
             image = cropped
@@ -60,7 +61,7 @@ struct Photo: View {
     }
 
     nonisolated private static func crop(_ image: UIImage, to format: Format, focus: CGPoint) -> UIImage {
-        guard format != .original, let whole = image.cgImage, image.imageOrientation == .up else { return image }
+        guard format != .original, let whole = image.cgImage else { return image }
         let c = format.crop(width: Double(whole.width), height: Double(whole.height), focusX: focus.x, focusY: focus.y)
         return whole.cropping(to: CGRect(x: c.x, y: c.y, width: c.width, height: c.height)).map { UIImage(cgImage: $0) } ?? image
     }

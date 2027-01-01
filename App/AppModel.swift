@@ -35,6 +35,8 @@ final class AppModel {
     var path: [UUID] = []
     var paywall: ProReason?
     var problem: String?
+    /// Shown on the New set page, which covers the alert above.
+    var notFound: String?
 
     private(set) var traits: [String: PhotoTraits] = [:]
     private(set) var total = 0
@@ -54,6 +56,14 @@ final class AppModel {
     var measured: Int { min(traits.count, total) }
     var isReady: Bool { measured >= SetBuilder.smallest && (measured >= Self.enough || !isReading) }
     var setsLeft: Int? { pro.isPro ? nil : weekly.left() }
+
+    /// Opens the Pro page once the sheet in front has closed. iOS drops it otherwise.
+    func showPro(_ reason: ProReason) {
+        Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            paywall = reason
+        }
+    }
 
     // MARK: Starting
 
@@ -107,15 +117,16 @@ final class AppModel {
                 if Task.isCancelled { return }
                 let part = new[start..<min(start + 24, new.count)]
                 let found = await withTaskGroup(of: (String, PhotoTraits?).self) { group in
+                    // Four at a time keeps the phone cool.
                     var waiting = part.makeIterator()
-                    func add() -> Bool {
-                        guard let asset = waiting.next() else { return false }
-                        group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) }
-                        return true
+                    for _ in 0..<4 {
+                        if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
                     }
-                    for _ in 0..<4 where !add() { break }
                     var all: [(String, PhotoTraits?)] = []
-                    while let one = await group.next() { all.append(one); _ = add() }
+                    while let one = await group.next() {
+                        all.append(one)
+                        if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
+                    }
                     return all
                 }
                 for (id, t) in found { if let t { traits[id] = t } else { unreadable.insert(id) } }
@@ -156,15 +167,16 @@ final class AppModel {
 
     func makeSet(lens: Lens, count: Int, format: Format, seed: String? = nil, fitFeed: Bool = false) async -> PhotoSet? {
         guard !isMaking else { return nil }
-        if setsLeft == 0 { paywall = .sets; return nil }
+        guard setsLeft != 0 else { return nil }
+        notFound = nil
         isMaking = true
         defer { isMaking = false }
         if let seed { await measureNow([seed]) }
         let request = SetRequest(lens: lens, count: count, seed: seed, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
                                  feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], roll: UInt64(Date().timeIntervalSince1970 * 10))
-        let builder = builder
+        let builder = self.builder
         guard let built = await Task.detached(priority: .userInitiated, operation: { builder.build(request) }).value else {
-            problem = seed == nil ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
+            notFound = seed == nil ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
                 : "Nothing else in your library goes with that photo closely enough. Try another kind of match."
             return nil // nothing found, nothing counted
         }
@@ -206,7 +218,7 @@ final class AppModel {
     func photos(_ set: PhotoSet) -> [PhotoTraits] { set.photos.compactMap { traits[$0] } }
 
     func alternatives(for photo: String, in set: PhotoSet) async -> [PhotoTraits] {
-        let builder = builder, excluded = excluded
+        let builder = self.builder, excluded = self.excluded
         return await Task.detached(priority: .userInitiated) { builder.alternatives(for: photo, in: set.photos, lens: set.lens, excluded: excluded) }.value
     }
 

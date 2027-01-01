@@ -33,23 +33,21 @@ enum Renderer {
         return context.createCGImage(out, from: input.extent).map { UIImage(cgImage: $0) } ?? image
     }
 
-    /// Writes one finished picture. Cropped ones are 1080 or 1440 wide, which is as much as social apps keep.
+    /// Writes one finished picture. Cropped ones are at most 1440 wide, which is plenty for social apps.
     static func export(_ id: String, number: Int, format: Format, focus: CGPoint, shift: GradeShift?, in folder: URL) async -> URL? {
         guard let full = await Library.full(id) else { return nil }
         return await Task.detached(priority: .userInitiated) {
             var image = crop(Self.shift(full, by: shift), to: format, focus: focus)
             if format != .original {
                 let scale = min(1, 1440 / image.extent.width)
-                let filter = CIFilter.lanczosScaleTransform()
-                filter.inputImage = image
-                filter.scale = Float(scale)
-                filter.aspectRatio = 1
-                image = filter.outputImage ?? image
+                image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale), highQualityDownsample: true)
             }
+            // Whole pixels only, so there's never a thin line along an edge.
+            let box = CGRect(x: 0, y: 0, width: floor(image.extent.width), height: floor(image.extent.height))
             let file = folder.appendingPathComponent(String(format: "Curator %02d.jpg", number))
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
             do {
-                try context.writeJPEGRepresentation(of: image.cropped(to: image.extent.integral), to: file, colorSpace: space, options: [quality: 0.93])
+                try context.writeJPEGRepresentation(of: image.cropped(to: box), to: file, colorSpace: space, options: [quality: 0.93])
                 return file
             } catch {
                 return nil

@@ -26,7 +26,7 @@ final class CuratorUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         app.buttons["findSet"].tap()
-        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made")
+        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made for \(kind)")
     }
 
     private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }

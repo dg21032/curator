@@ -171,7 +171,7 @@ struct MakeSetView: View {
                     Stepper(value: $count, in: 3...20) { LabeledContent("Photos", value: "\(count)") }
                     Picker("Shape", selection: $format) { ForEach(Format.allCases) { Text($0.title).tag($0) } }
                     Toggle(isOn: Binding(get: { fitFeed }, set: { on in
-                        if on, !pro.isPro { dismiss(); model.paywall = .feed } else { fitFeed = on }
+                        if on, !pro.isPro { dismiss(); model.showPro(.feed) } else { fitFeed = on }
                     })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(pro.isPro ? "Fit my feed" : "Fit my feed (Pro)")
@@ -186,12 +186,17 @@ struct MakeSetView: View {
             .navigationTitle("New set")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .onAppear { model.notFound = nil }
             .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                if let problem = model.notFound { Text(problem).font(.subheadline).multilineTextAlignment(.center) }
                 Button {
                     Task {
                         let set = await model.makeSet(lens: lens, count: count, format: format, seed: start, fitFeed: fitFeed)
+                        guard let set else { return }
                         dismiss()
-                        if let set { model.tab = .sets; model.path = [set.id] }
+                        model.tab = .sets
+                        model.path = [set.id]
                     }
                 } label: {
                     if model.isMaking { ProgressView().tint(Color.paper) } else { Text("Find a set") }
@@ -199,6 +204,7 @@ struct MakeSetView: View {
                 .buttonStyle(BigButton())
                 .disabled(model.isMaking)
                 .accessibilityIdentifier("findSet")
+                }
                 .padding(.horizontal, 20).padding(.vertical, 10)
                 .background(.bar)
             }
