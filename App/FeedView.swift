@@ -44,6 +44,11 @@ struct FeedView: View {
         }
     }
 
+    /// Each name once. Two close grays can have the same one.
+    private func names(_ palette: [Swatch]) -> String {
+        palette.map { Words.name(of: $0.color) }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.prefix(4).joined(separator: ", ")
+    }
+
     private var isEmpty: Bool { planned.isEmpty && model.feed.isEmpty }
 
     @ViewBuilder
@@ -60,7 +65,7 @@ struct FeedView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Your feed's colors").font(.wallSmall)
                 PaletteBar(palette: palette, height: 28)
-                Text(palette.prefix(4).map { Words.name(of: $0.color) }.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
+                Text(names(palette)).font(.subheadline).foregroundStyle(.secondary)
                 Text("Turn on “Fit my feed” when you make a set to stay close to these.").font(.subheadline).foregroundStyle(.secondary)
                 picker("Change your posts").font(.subheadline)
             }

@@ -44,7 +44,7 @@ ready() { # installs the app and lets it measure the sample photos first, becaus
   done
   note "PHOTOS NOT MEASURED"; timings
 }
-timings() { limit 60 xcrun simctl spawn "$D" log show --last 8m --debug --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "(TOOK|FAILED) .*" | head -60 > "$out/vision.txt"; }
+timings() { limit 60 xcrun simctl spawn "$D" log show --last 8m --info --debug --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "(TRAITS|TOOK|FAILED) .*" | sort | head -260 > "$out/vision.txt"; }
 taps() { # folder for pictures, then test names
   local folder=$1; shift; mkdir -p "$folder"; local only=(); for t in "$@"; do only+=("-only-testing:CuratorUITests/CuratorUITests/$t"); done
   xcrun simctl keychain "$D" reset; ready

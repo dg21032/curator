@@ -35,11 +35,18 @@ enum Analyzer {
             #endif
             let start = Date()
             do { try handler.perform([request]) } catch { log.error("FAILED \(String(describing: type(of: request)), privacy: .public): \(error.localizedDescription, privacy: .public)") }
-            log.debug("TOOK \(String(describing: type(of: request)), privacy: .public) \(Date().timeIntervalSince(start), format: .fixed(precision: 2), privacy: .public)s")
+            log.info("TOOK \(String(describing: type(of: request)), privacy: .public) \(Date().timeIntervalSince(start), format: .fixed(precision: 2), privacy: .public)s")
         }
 
         let labels = (classify.results ?? []).filter { $0.hasMinimumPrecision(0.7, forRecall: 0.1) }.prefix(6).map(\.identifier)
         let score = beauty.results?.first
+        // Apple also calls a photo "utility" when it only isn't memorable, such as a plain wall. Photographers post those.
+        // So it takes paperwork in the picture to leave one out, and the rest only rank lower.
+        let isPaperwork = (classify.results ?? []).contains { $0.confidence > 0.4 && paperwork.contains($0.identifier) }
+        let isDull = score?.isUtility ?? false
+        #if DEBUG
+        log.notice("TRAITS \(asset.originalFilename, privacy: .public) score \(score?.overallScore ?? -9, privacy: .public) utility \(isDull, privacy: .public) paperwork \(isPaperwork, privacy: .public) print \(print.results?.first?.elementCount ?? 0, privacy: .public) labels \(labels.joined(separator: " "), privacy: .public)")
+        #endif
         let found = (faces.results ?? []).filter { $0.confidence > 0.5 }
         // Crops keep faces first, then whatever draws the eye. Vision counts from the bottom left.
         var focus = CGPoint(x: 0.5, y: 0.5)
@@ -54,10 +61,12 @@ enum Analyzer {
             aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)),
             palette: Palette.extract(from: colors), grade: Grade(pixels: colors),
             content: print.results?.first.flatMap(numbers), labels: Array(labels),
-            quality: min(1, (score?.overallScore ?? 0) + (asset.isFavorite ? 0.3 : 0)), isUtility: score?.isUtility ?? false,
+            quality: min(1, (score?.overallScore ?? 0) + (asset.isFavorite ? 0.3 : 0) - (isDull ? 0.15 : 0)), isUtility: isDull && isPaperwork,
             faces: found.count, focusX: Float(focus.x), focusY: Float(focus.y)
         )
     }
+
+    private static let paperwork: Set<String> = ["document", "printed_page", "receipt", "screenshot", "handwriting", "whiteboard", "chart", "diagram", "newspaper", "menu", "credit_card", "currency", "book", "ticket", "map"]
 
     private static func numbers(_ print: VNFeaturePrintObservation) -> ContentPrint? {
         guard print.elementType == .float else { return nil }
@@ -76,5 +85,16 @@ enum Analyzer {
             return true
         }
         return drawn ? PhotoTraits.colors(rgba: bytes) : nil
+    }
+}
+
+private extension PHAsset {
+    /// Only for the log of a test on sample photos.
+    var originalFilename: String {
+        #if DEBUG
+        PHAssetResource.assetResources(for: self).first?.originalFilename ?? ""
+        #else
+        ""
+        #endif
     }
 }

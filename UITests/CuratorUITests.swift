@@ -17,7 +17,7 @@ final class CuratorUITests: XCTestCase {
     private func shot(_ name: String, after seconds: TimeInterval = 2) {
         Thread.sleep(forTimeInterval: seconds)
         guard let folder = ProcessInfo.processInfo.environment["SHOTS"] else { return }
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
 
     private func makeSet(_ kind: String) {
@@ -26,7 +26,10 @@ final class CuratorUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         app.buttons["findSet"].tap()
-        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made for \(kind)")
+        if !app.buttons["save"].waitForExistence(timeout: 60) {
+            shot("failed-\(kind)", after: 0)
+            XCTFail("No set was made for \(kind). On screen: " + app.staticTexts.allElementsBoundByIndex.suffix(12).map(\.label).joined(separator: " | "))
+        }
     }
 
     private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
