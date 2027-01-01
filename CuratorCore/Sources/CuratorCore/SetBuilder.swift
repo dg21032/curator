@@ -1,0 +1,303 @@
+import Foundation
+
+/// What a set should have in common.
+public enum Lens: String, Codable, CaseIterable, Identifiable, Sendable {
+    case blend, color, edit, subject, moment
+    public var id: String { rawValue }
+
+    /// How much color, edit and content each count.
+    var weights: (color: Float, edit: Float, content: Float) {
+        switch self {
+        case .blend: (0.4, 0.35, 0.25)
+        case .color: (0.8, 0.2, 0)
+        case .edit: (0.15, 0.85, 0)
+        case .subject: (0.15, 0.15, 0.7)
+        case .moment: (0.35, 0.35, 0.3)
+        }
+    }
+}
+
+public struct SetRequest: Sendable {
+    public var lens: Lens
+    public var count: Int
+    /// Build around this photo.
+    public var seed: String?
+    /// Photos that can't be used: posted, or never to be suggested.
+    public var excluded: Set<String>
+    /// Sets made earlier, so a new one isn't the same again.
+    public var earlier: [Set<String>]
+    /// Lean toward these, such as the photos already in someone's feed.
+    public var feed: [PhotoTraits]
+    public var roll: UInt64
+
+    public init(lens: Lens, count: Int, seed: String? = nil, excluded: Set<String> = [], earlier: [Set<String>] = [], feed: [PhotoTraits] = [], roll: UInt64 = 1) {
+        self.lens = lens
+        self.count = count
+        self.seed = seed
+        self.excluded = excluded
+        self.earlier = earlier
+        self.feed = feed
+        self.roll = roll
+    }
+}
+
+/// How well a set holds together, 0 to 1.
+public struct SetMatch: Codable, Hashable, Sendable {
+    public var color: Float
+    public var edit: Float
+    /// How different the photos are from each other. Low means they nearly repeat.
+    public var variety: Float
+}
+
+public struct BuiltSet: Sendable {
+    public var ids: [String]
+    public var match: SetMatch
+}
+
+public enum Similarity {
+    public static func color(_ x: PhotoTraits, _ y: PhotoTraits) -> Float { max(0, 1 - Palette.distance(x.palette, y.palette) / 0.3) }
+    public static func edit(_ x: PhotoTraits, _ y: PhotoTraits) -> Float { expf(-0.5 * powf(x.grade.distance(to: y.grade), 2)) }
+    public static func content(_ x: PhotoTraits, _ y: PhotoTraits) -> Float {
+        if let x = x.content, let y = y.content, let s = x.similarity(to: y) { return max(0, s) }
+        // Without the model's numbers, shared labels are the next best thing.
+        let a = Set(x.labels), b = Set(y.labels)
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        return Float(a.intersection(b).count) / Float(a.union(b).count)
+    }
+
+    public static func score(_ x: PhotoTraits, _ y: PhotoTraits, lens: Lens) -> Float {
+        // One black and white photo among color ones looks like a mistake.
+        if x.grade.isBlackAndWhite != y.grade.isBlackAndWhite { return 0 }
+        let w = lens.weights
+        var total = w.color * color(x, y) + w.edit * edit(x, y)
+        if w.content > 0 { total += w.content * content(x, y) }
+        return total
+    }
+}
+
+public struct SetBuilder: Sendable {
+    public var photos: [PhotoTraits]
+    private let byID: [String: Int]
+
+    public init(photos: [PhotoTraits]) {
+        self.photos = photos
+        byID = Dictionary(photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    public subscript(id: String) -> PhotoTraits? { byID[id].map { photos[$0] } }
+
+    public static let smallest = 3
+
+    /// The best new set for a request, in the order to post it. Nil when the library doesn't have one.
+    public func build(_ request: SetRequest) -> BuiltSet? {
+        var pool = usable(excluding: request.excluded)
+        if let seed = request.seed {
+            // A photo chosen by hand is always allowed.
+            guard let start = self[seed] else { return nil }
+            pool.removeAll { $0.id == seed || isRepeat($0, start) }
+            return grow(from: start, pool: pool, request: request).map { finish($0) }
+        }
+        guard pool.count >= Self.smallest else { return nil }
+        var best: (ids: [PhotoTraits], score: Float)?
+        for start in seeds(pool, request: request) {
+            guard let set = grow(from: start, pool: pool.filter { $0.id != start.id }, request: request) else { continue }
+            let ids = Set(set.map(\.id))
+            let overlap = request.earlier.map { Float($0.intersection(ids).count) / Float(ids.count) }.max() ?? 0
+            var score = coherence(set, lens: request.lens) + 0.25 * set.reduce(0) { $0 + $1.quality } / Float(set.count)
+            score -= overlap * 1.5
+            score -= Float(request.count - set.count) / Float(request.count) * 0.5
+            if !request.feed.isEmpty {
+                score += 0.8 * set.reduce(Float(0)) { total, p in total + fit(p, feed: request.feed) } / Float(set.count)
+            }
+            if overlap < 0.8, score > (best?.score ?? -.infinity) { best = (set, score) }
+        }
+        return best.map { finish($0.ids) }
+    }
+
+    /// Photos that could take the place of one in a set, best first.
+    public func alternatives(for id: String, in ids: [String], lens: Lens, excluded: Set<String>, limit: Int = 12) -> [PhotoTraits] {
+        let rest = ids.filter { $0 != id }.compactMap { self[$0] }
+        guard !rest.isEmpty else { return [] }
+        let taken = Set(ids)
+        let near = lens == .moment ? rest.compactMap(\.date) : []
+        return usable(excluding: excluded)
+            .filter { p in !taken.contains(p.id) && !rest.contains { isRepeat(p, $0) } }
+            .filter { p in
+                guard let low = near.min(), let high = near.max(), let date = p.date else { return lens != .moment }
+                return date > low.addingTimeInterval(-Self.momentSpan) && date < high.addingTimeInterval(Self.momentSpan)
+            }
+            .map { p in (p, rest.reduce(Float(0)) { $0 + Similarity.score(p, $1, lens: lens) } / Float(rest.count) + 0.1 * p.quality) }
+            .sorted { $0.1 > $1.1 }
+            .prefix(limit).map(\.0)
+    }
+
+    public func match(of ids: [String]) -> SetMatch { match(ids.compactMap { self[$0] }) }
+
+    // MARK: Picking
+
+    /// A day either side still counts as the same moment.
+    static let momentSpan: TimeInterval = 36 * 3600
+
+    /// Good photos only, and one from each burst.
+    func usable(excluding: Set<String>) -> [PhotoTraits] {
+        let allowed = photos.filter { !$0.isUtility && !excluding.contains($0.id) && !$0.palette.isEmpty }
+        guard !allowed.isEmpty else { return [] }
+        // Leaves out the weakest fifth, unless the library is small.
+        let ranked = allowed.map(\.quality).sorted()
+        let floor = allowed.count > 60 ? ranked[allowed.count / 5] : -.infinity
+        let sorted = allowed.filter { $0.quality >= floor }.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
+        var kept: [PhotoTraits] = []
+        for p in sorted {
+            // Repeats sit close together in time, so only the last few need a look.
+            if let i = kept.indices.suffix(8).first(where: { isRepeat(kept[$0], p) }) {
+                if p.quality > kept[i].quality { kept[i] = p }
+            } else {
+                kept.append(p)
+            }
+        }
+        return kept
+    }
+
+    func isRepeat(_ x: PhotoTraits, _ y: PhotoTraits) -> Bool {
+        if x.id == y.id { return true }
+        guard let a = x.content, let b = y.content, let same = a.similarity(to: b) else {
+            guard let d = x.date, let e = y.date else { return false }
+            return abs(d.timeIntervalSince(e)) < 4 && Similarity.color(x, y) > 0.9
+        }
+        guard let d = x.date, let e = y.date, abs(d.timeIntervalSince(e)) < 600 else { return same > 0.97 }
+        return same > 0.9
+    }
+
+    /// Starting photos spread over the whole library, so sets aren't always built around the same few.
+    private func seeds(_ pool: [PhotoTraits], request: SetRequest) -> [PhotoTraits] {
+        var random = Dice(seed: request.roll)
+        let used = request.earlier.reduce(into: Set<String>()) { $0.formUnion($1) }
+        let wanted = min(28, pool.count)
+        var chosen: [PhotoTraits] = []
+        let size = Float(pool.count) / Float(wanted)
+        for i in 0..<wanted {
+            // Three tries in each stretch of time, and the best looking one wins.
+            let low = Int(Float(i) * size), high = max(low + 1, min(pool.count, Int(Float(i + 1) * size)))
+            let tries = (0..<3).map { _ in pool[low + Int(random.next() % UInt64(high - low))] }
+            func worth(_ p: PhotoTraits) -> Float {
+                p.quality - (used.contains(p.id) ? 0.6 : 0) + (request.feed.isEmpty ? 0 : fit(p, feed: request.feed))
+            }
+            if let best = tries.max(by: { worth($0) < worth($1) }) { chosen.append(best) }
+        }
+        return chosen
+    }
+
+    private func fit(_ p: PhotoTraits, feed: [PhotoTraits]) -> Float {
+        feed.reduce(Float(0)) { $0 + Similarity.score(p, $1, lens: .blend) } / Float(feed.count)
+    }
+
+    /// Adds one photo at a time. Each has to match everything already chosen, without repeating any of it.
+    private func grow(from seed: PhotoTraits, pool: [PhotoTraits], request: SetRequest) -> [PhotoTraits]? {
+        let lens = request.lens
+        var near = pool
+        if lens == .moment {
+            guard let date = seed.date else { return nil }
+            near = pool.filter { $0.date.map { abs($0.timeIntervalSince(date)) < Self.momentSpan } ?? false }
+        }
+        let scored = near.map { ($0, Similarity.score(seed, $0, lens: lens)) }.sorted { $0.1 > $1.1 }
+        // Only the closest few dozen matter, which keeps big libraries fast.
+        var rest = scored.prefix(max(40, request.count * 6)).filter { $0.1 > Self.floor(lens) }.map { (photo: $0.0, sum: $0.1, closest: Similarity.content(seed, $0.0)) }
+        var set = [seed]
+        while set.count < request.count, !rest.isEmpty {
+            var best = -1
+            var bestScore = -Float.infinity
+            for (i, r) in rest.enumerated() {
+                let together = r.sum / Float(set.count)
+                // Sets about a subject are meant to look alike. The others need something new in each photo.
+                let repeats = lens == .subject ? max(0, r.closest - 0.9) * 4 : max(0, r.closest - 0.6) * 0.9
+                let bonus = request.feed.isEmpty ? 0 : 0.3 * fit(r.photo, feed: request.feed)
+                let score = together - repeats + 0.12 * r.photo.quality + bonus
+                if score > bestScore { bestScore = score; best = i }
+            }
+            let pick = rest.remove(at: best)
+            if set.contains(where: { isRepeat($0, pick.photo) }) { continue }
+            guard pick.sum / Float(set.count) > Self.floor(lens) else { continue }
+            set.append(pick.photo)
+            for i in rest.indices {
+                rest[i].sum += Similarity.score(pick.photo, rest[i].photo, lens: lens)
+                rest[i].closest = max(rest[i].closest, Similarity.content(pick.photo, rest[i].photo))
+            }
+        }
+        return set.count >= Self.smallest ? set : nil
+    }
+
+    /// Below this, photos don't look like they belong together.
+    private static func floor(_ lens: Lens) -> Float {
+        switch lens {
+        case .blend: 0.38
+        case .color, .edit: 0.5
+        case .subject: 0.35
+        case .moment: 0.15
+        }
+    }
+
+    private func pairs(_ set: [PhotoTraits], _ score: (PhotoTraits, PhotoTraits) -> Float) -> Float {
+        guard set.count > 1 else { return 1 }
+        var total: Float = 0
+        var n: Float = 0
+        for i in set.indices { for j in set.indices where j > i { total += score(set[i], set[j]); n += 1 } }
+        return total / n
+    }
+
+    private func coherence(_ set: [PhotoTraits], lens: Lens) -> Float { pairs(set) { Similarity.score($0, $1, lens: lens) } }
+
+    private func match(_ set: [PhotoTraits]) -> SetMatch {
+        SetMatch(color: pairs(set, Similarity.color), edit: pairs(set, Similarity.edit), variety: 1 - pairs(set, Similarity.content))
+    }
+
+    private func finish(_ set: [PhotoTraits]) -> BuiltSet { BuiltSet(ids: Sequencer.order(set).map(\.id), match: match(set)) }
+}
+
+/// The same numbers every time for the same start.
+struct Dice {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 | 1 }
+    mutating func next() -> UInt64 {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        return state
+    }
+}
+
+public enum Sequencer {
+    /// The strongest photo first, because it's the one people stop for. Then each next photo is close in color and light.
+    public static func order(_ set: [PhotoTraits]) -> [PhotoTraits] {
+        guard set.count > 2, let lead = set.max(by: { strength($0) < strength($1) }) else { return set }
+        var path = [lead]
+        var rest = set.filter { $0.id != lead.id }
+        while !rest.isEmpty {
+            let last = path[path.count - 1]
+            let i = rest.indices.min { step(last, rest[$0]) < step(last, rest[$1]) }!
+            path.append(rest.remove(at: i))
+        }
+        // Undoes crossings: turns a stretch around whenever that makes the whole path smoother.
+        var better = true
+        var rounds = 0
+        while better, rounds < 20 {
+            better = false
+            rounds += 1
+            for i in 1..<(path.count - 1) {
+                for j in (i + 1)..<path.count {
+                    let before = step(path[i - 1], path[i]) + (j + 1 < path.count ? step(path[j], path[j + 1]) : 0)
+                    let after = step(path[i - 1], path[j]) + (j + 1 < path.count ? step(path[i], path[j + 1]) : 0)
+                    if after + 0.0001 < before {
+                        path[i...j].reverse()
+                        better = true
+                    }
+                }
+            }
+        }
+        return path
+    }
+
+    static func strength(_ p: PhotoTraits) -> Float { p.quality + (p.faces > 0 ? 0.1 : 0) + p.grade.contrast * 0.5 }
+    static func step(_ x: PhotoTraits, _ y: PhotoTraits) -> Float {
+        Palette.distance(x.palette, y.palette) + 0.5 * abs(x.grade.middle - y.grade.middle)
+    }
+}

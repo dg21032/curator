@@ -1,0 +1,239 @@
+import XCTest
+@testable import CuratorCore
+
+final class CoreTests: XCTestCase {
+    // MARK: Made-up photos
+
+    /// A picture with a range of brightness around one color.
+    func pixels(_ red: Float, _ green: Float, _ blue: Float, lift: Float = 0) -> [Lab] {
+        (0..<400).map { i in
+            let k = lift + (1 - lift) * Float(i) / 400
+            return Lab(red: red * k, green: green * k, blue: blue * k)
+        }
+    }
+
+    func photo(_ id: String, _ colors: [Lab], day: Double = 0, content: [Float]? = nil, quality: Float = 0.3, utility: Bool = false, labels: [String] = []) -> PhotoTraits {
+        PhotoTraits(id: id, date: Date(timeIntervalSince1970: 1_700_000_000 + day * 86400), aspect: 0.75, palette: Palette.extract(from: colors), grade: Grade(pixels: colors),
+                    content: content.flatMap { ContentPrint($0) }, labels: labels, quality: quality, isUtility: utility, faces: 0)
+    }
+
+    /// A different direction for every number, so no two photos show the same thing.
+    func subject(_ n: Int, noise: Float = 0) -> [Float] {
+        var dice = Dice(seed: UInt64(n + 1))
+        for _ in 0..<5 { _ = dice.next() }
+        return (0..<64).map { i in Float(Int64(dice.next() % 2000)) / 1000 - 1 + (i % 7 == 0 ? noise : 0) }
+    }
+
+    /// Ten orange, ten blue, and ten black and white photos.
+    func library() -> [PhotoTraits] {
+        (0..<10).flatMap { i -> [PhotoTraits] in
+            let t = Float(i) * 0.008
+            return [
+                photo("warm\(i)", pixels(0.95, 0.55 + t, 0.2), day: Double(i * 9), content: subject(i)),
+                photo("cool\(i)", pixels(0.15, 0.4 + t, 0.9), day: Double(i * 9 + 3), content: subject(100 + i)),
+                photo("mono\(i)", pixels(0.8 + t, 0.8 + t, 0.8 + t), day: Double(i * 9 + 6), content: subject(200 + i)),
+            ]
+        }
+    }
+
+    // MARK: Color
+
+    func testColorsSurviveTheRoundTrip() {
+        for (r, g, b) in [(0, 0, 0), (1, 1, 1), (0.2, 0.5, 0.8), (1, 0, 0), (0.9, 0.7, 0.1)] as [(Float, Float, Float)] {
+            let out = Lab(red: r, green: g, blue: b).rgb
+            XCTAssertEqual(out.red, r, accuracy: 0.004)
+            XCTAssertEqual(out.green, g, accuracy: 0.004)
+            XCTAssertEqual(out.blue, b, accuracy: 0.004)
+        }
+    }
+
+    func testPaletteFindsTheColorsAndTheirShares() {
+        let red = Lab(red: 0.8, green: 0.1, blue: 0.1), blue = Lab(red: 0.1, green: 0.2, blue: 0.8)
+        let found = Palette.extract(from: Array(repeating: red, count: 300) + Array(repeating: blue, count: 100))
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[0].weight, 0.75, accuracy: 0.01)
+        XCTAssertLessThan(found[0].color.distance(to: red), 0.01)
+        XCTAssertLessThan(found[1].color.distance(to: blue), 0.01)
+    }
+
+    func testColorNames() {
+        XCTAssertEqual(Words.name(of: Lab(red: 0, green: 0, blue: 0)), "Black")
+        XCTAssertEqual(Words.name(of: Lab(red: 1, green: 1, blue: 1)), "White")
+        XCTAssertEqual(Words.name(of: Lab(red: 0.08, green: 0.12, blue: 0.35)), "Navy")
+        XCTAssertEqual(Words.name(of: Lab(red: 0.9, green: 0.6, blue: 0.1)), "Amber")
+        XCTAssertEqual(Words.name(of: Lab(red: 0.1, green: 0.65, blue: 0.2)), "Green")
+    }
+
+    // MARK: Edits
+
+    func testTheSameEditIsCloserThanTheSameColor() {
+        let faded = photo("a", pixels(0.7, 0.6, 0.5, lift: 0.45)), fadedBlue = photo("b", pixels(0.55, 0.6, 0.7, lift: 0.45)), deep = photo("c", pixels(0.95, 0.5, 0.15))
+        XCTAssertGreaterThan(Similarity.edit(faded, fadedBlue), Similarity.edit(faded, deep))
+    }
+
+    func testBlackAndWhiteNeverMixesWithColor() {
+        let all = library()
+        XCTAssertTrue(all.first { $0.id == "mono0" }!.grade.isBlackAndWhite)
+        XCTAssertEqual(Similarity.score(all.first { $0.id == "mono0" }!, all.first { $0.id == "warm0" }!, lens: .blend), 0)
+    }
+
+    func testMatchingTheEditMovesPhotosCloserWithoutRuiningThem() {
+        let warm = pixels(0.9, 0.6, 0.3), cool = pixels(0.4, 0.6, 0.9)
+        let goal = Grade(pixels: warm), own = Grade(pixels: cool)
+        let moved = Grade(pixels: cool.map { GradeShift(from: own, toward: [goal], strength: 1).apply($0) })
+        XCTAssertLessThan(moved.distance(to: goal), own.distance(to: goal) * 0.7)
+        let none = GradeShift(from: own, toward: [goal], strength: 0)
+        XCTAssertLessThan(none.apply(cool[200]).distance(to: cool[200]), 0.0001)
+        let black = GradeShift(from: own, toward: [goal], strength: 1).apply(Lab(l: 0, a: 0, b: 0))
+        XCTAssertLessThan(black.distance(to: Lab(l: 0, a: 0, b: 0)), 0.0001)
+    }
+
+    func testCubeKeepsColorsInPlaceAtZeroStrength() {
+        let own = Grade(pixels: pixels(0.5, 0.5, 0.9))
+        let cube = GradeShift(from: own, toward: [Grade(pixels: pixels(0.9, 0.5, 0.2))], strength: 0).cube(size: 4)
+        XCTAssertEqual(cube.count, 4 * 4 * 4 * 4)
+        XCTAssertEqual(Array(cube[4..<8]), [1.0 / 3, 0, 0, 1], accuracy: 0.01) // red changes first
+    }
+
+    // MARK: Sets
+
+    func testEverySetKeepsToOneLook() {
+        let builder = SetBuilder(photos: library())
+        for lens in [Lens.blend, .color, .edit] {
+            for roll in 1...6 {
+                let set = builder.build(SetRequest(lens: lens, count: 6, roll: UInt64(roll)))
+                XCTAssertEqual(set?.ids.count, 6, "\(lens) \(roll)")
+                XCTAssertEqual(Set(set!.ids.map { $0.prefix(4) }).count, 1, "\(lens) mixed \(set!.ids)")
+                XCTAssertEqual(Set(set!.ids).count, 6)
+            }
+        }
+    }
+
+    func testANewSetIsNotTheLastOneAgain() {
+        let builder = SetBuilder(photos: library())
+        let first = Set(builder.build(SetRequest(lens: .blend, count: 6))!.ids)
+        let second = Set(builder.build(SetRequest(lens: .blend, count: 6, earlier: [first], roll: 2))!.ids)
+        XCTAssertLessThanOrEqual(first.intersection(second).count, 2)
+    }
+
+    func testStartingFromAPhotoKeepsItAndMatchesIt() {
+        let set = SetBuilder(photos: library()).build(SetRequest(lens: .color, count: 5, seed: "cool4"))!
+        XCTAssertTrue(set.ids.contains("cool4"))
+        XCTAssertTrue(set.ids.allSatisfy { $0.hasPrefix("cool") })
+    }
+
+    func testPostedPhotosAndReceiptsStayOut() {
+        var all = library()
+        all.append(photo("receipt", pixels(0.95, 0.55, 0.2), content: subject(999), quality: 0.9, utility: true))
+        let out: Set<String> = ["warm0", "warm1", "warm2"]
+        for roll in 1...6 {
+            let set = SetBuilder(photos: all).build(SetRequest(lens: .color, count: 7, excluded: out, roll: UInt64(roll)))!
+            XCTAssertTrue(out.union(["receipt"]).isDisjoint(with: set.ids))
+        }
+    }
+
+    func testBurstsGiveOnePhotoTheBestOne() {
+        var all = library()
+        for i in 0..<5 {
+            all.append(photo("burst\(i)", pixels(0.95, 0.56, 0.2), day: 200 + Double(i) / 86400, content: subject(500, noise: Float(i) * 0.02), quality: i == 3 ? 0.8 : 0.5))
+        }
+        let left = SetBuilder(photos: all).usable(excluding: []).map(\.id).filter { $0.hasPrefix("burst") }
+        XCTAssertEqual(left, ["burst3"])
+    }
+
+    func testAMomentStaysInItsDay() {
+        var all = library()
+        for i in 0..<5 { all.append(photo("trip\(i)", pixels(0.3 + Float(i) * 0.1, 0.5, 0.5), day: 400 + Double(i) * 0.1, content: subject(600 + i))) }
+        let set = SetBuilder(photos: all).build(SetRequest(lens: .moment, count: 5))!
+        XCTAssertTrue(set.ids.allSatisfy { $0.hasPrefix("trip") })
+    }
+
+    func testAFeedPullsSetsTowardIt() {
+        let all = library()
+        let feed = [photo("posted", pixels(0.15, 0.42, 0.9), content: subject(800))]
+        for roll in 1...5 {
+            let set = SetBuilder(photos: all).build(SetRequest(lens: .blend, count: 5, feed: feed, roll: UInt64(roll)))!
+            XCTAssertTrue(set.ids.allSatisfy { $0.hasPrefix("cool") })
+        }
+    }
+
+    func testTooFewPhotosGiveNothing() {
+        XCTAssertNil(SetBuilder(photos: []).build(SetRequest(lens: .blend, count: 5)))
+        XCTAssertNil(SetBuilder(photos: Array(library().prefix(2))).build(SetRequest(lens: .blend, count: 5)))
+        XCTAssertNil(SetBuilder(photos: library()).build(SetRequest(lens: .blend, count: 5, seed: "gone")))
+    }
+
+    func testSwapsMatchAndAreNew() {
+        let builder = SetBuilder(photos: library())
+        let ids = ["warm0", "warm1", "warm2", "warm3"]
+        let found = builder.alternatives(for: "warm1", in: ids, lens: .color, excluded: ["warm9"]).map(\.id)
+        XCTAssertTrue(found[0].hasPrefix("warm"))
+        XCTAssertTrue(Set(found).isDisjoint(with: ids + ["warm9"]))
+    }
+
+    func testTheOrderStartsStrongAndFlows() {
+        let ramp = (0..<8).map { i in photo("p\(i)", pixels(0.2 + Float(i) * 0.1, 0.4, 0.5), quality: i == 0 ? 0.9 : 0.1) }
+        let order = Sequencer.order([ramp[0], ramp[5], ramp[2], ramp[7], ramp[1], ramp[4], ramp[6], ramp[3]]).map(\.id)
+        XCTAssertEqual(order, (0..<8).map { "p\($0)" })
+    }
+
+    func testBigLibrariesAreFast() {
+        let all = (0..<5000).map { i in
+            photo("n\(i)", (0..<40).map { k in Lab(l: Float(k) / 40, a: sinf(Float(i)) * 0.1, b: cosf(Float(i) * 1.7) * 0.1) }, day: Double(i) / 3, content: subject(i))
+        }
+        let start = Date()
+        XCTAssertNotNil(SetBuilder(photos: all).build(SetRequest(lens: .blend, count: 10)))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20) // not optimized here; the app's build is many times faster
+    }
+
+    // MARK: Words and songs
+
+    func testTitlesSayWhatIsThere() {
+        let warm = library().filter { $0.id.hasPrefix("warm") }, mono = library().filter { $0.id.hasPrefix("mono") }
+        XCTAssertTrue(Words.title(for: mono, lens: .color).hasPrefix("Black and white"))
+        XCTAssertFalse(Words.title(for: warm, lens: .color).contains("Gray"))
+        let beach = (0..<3).map { photo("b\($0)", pixels(0.9, 0.8, 0.6), labels: ["outdoor", "beach"]) }
+        XCTAssertTrue(Words.title(for: beach, lens: .subject).hasPrefix("Beach"))
+    }
+
+    func testMoods() {
+        XCTAssertEqual(Mood(photos: library().filter { $0.id.hasPrefix("mono") }), .monochrome)
+        XCTAssertEqual(Mood(photos: [photo("n", pixels(0.12, 0.1, 0.45))]), .nocturnal)
+        for mood in Mood.allCases { XCTAssertEqual(Set(mood.artists).count, 8) }
+    }
+
+    // MARK: The free plan
+
+    func testThreeSetsAWeekThenANewWeek() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        func day(_ d: Int) -> Date { calendar.date(from: DateComponents(year: 2027, month: 1, day: d, hour: 12))! }
+        var sets = WeeklySets()
+        XCTAssertEqual(sets.left(on: day(4), calendar: calendar), 3) // a Monday
+        for _ in 0..<3 { sets.use(on: day(4), calendar: calendar) }
+        XCTAssertEqual(sets.left(on: day(10), calendar: calendar), 0) // that Sunday
+        XCTAssertEqual(sets.left(on: day(11), calendar: calendar), 3)
+        XCTAssertEqual(sets.left(on: day(1), calendar: calendar), 0) // turning the clock back doesn't help
+        XCTAssertEqual(calendar.component(.day, from: sets.renews(after: day(10), calendar: calendar)), 11)
+        sets.use(on: day(11), calendar: calendar)
+        XCTAssertEqual(sets.left(on: day(12), calendar: calendar), 2)
+    }
+
+    func testCropsKeepTheSubject() {
+        let c = Format.square.crop(width: 4000, height: 3000, focusX: 0.9, focusY: 0.5)
+        XCTAssertEqual(c.width, 3000); XCTAssertEqual(c.height, 3000); XCTAssertEqual(c.x, 1000)
+        let p = Format.portrait.crop(width: 3000, height: 4000, focusX: 0.5, focusY: 0.1)
+        XCTAssertEqual(p.y, 0); XCTAssertEqual(p.width / p.height, 0.8, accuracy: 0.001)
+        XCTAssertEqual(Format.original.crop(width: 30, height: 40, focusX: 0, focusY: 0).width, 30)
+    }
+
+    func testTraitsSaveAndLoad() throws {
+        let all = library()
+        XCTAssertEqual(try JSONDecoder().decode([PhotoTraits].self, from: JSONEncoder().encode(all)), all)
+    }
+}
+
+func XCTAssertEqual(_ x: [Float], _ y: [Float], accuracy: Float, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertEqual(x.count, y.count, file: file, line: line)
+    for (a, b) in zip(x, y) { XCTAssertEqual(a, b, accuracy: accuracy, file: file, line: line) }
+}

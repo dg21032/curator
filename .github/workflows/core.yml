@@ -1,0 +1,16 @@
+name: Core
+# The grouping engine's tests. They need no Mac. Everything that does runs in one session, started from the repository
+# that holds the App Store Connect key: github.com/dg21032/screen-time-app-locker-for-testflight (curator-testflight.yml).
+on:
+  push: { paths: [CuratorCore/**, .github/workflows/core.yml] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "core-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    container: swift:6.1-noble
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path CuratorCore

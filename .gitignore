@@ -1,0 +1,10 @@
+.build/
+build/
+Generated/
+*.xcodeproj
+vendor/
+.bundle/
+store-shots/
+results/
+.DS_Store
+__pycache__/
