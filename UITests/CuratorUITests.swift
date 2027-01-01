@@ -1,0 +1,81 @@
+import XCTest
+
+/// Runs the real app on the sample photos. Each test saves pictures when SHOTS names a folder.
+final class CuratorUITests: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUp() { continueAfterFailure = false }
+
+    private func start(_ plan: String) {
+        app.launchArguments = ["-plan", plan]
+        app.launch()
+        XCTAssertTrue(app.buttons["makeSet"].waitForExistence(timeout: 60))
+        let ready = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: app.buttons["makeSet"])
+        wait(for: [ready], timeout: 300)
+    }
+
+    private func shot(_ name: String, after seconds: TimeInterval = 2) {
+        Thread.sleep(forTimeInterval: seconds)
+        guard let folder = ProcessInfo.processInfo.environment["SHOTS"] else { return }
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+    }
+
+    private func makeSet(_ kind: String) {
+        app.buttons["makeSet"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", kind)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        app.buttons["findSet"].tap()
+        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made")
+    }
+
+    private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+
+    /// Make a set, swap a photo, match the edit and save it to Photos.
+    func testASetFromStartToFinish() {
+        start("pro")
+        shot("1-empty", after: 3)
+        app.buttons["makeSet"].tap()
+        shot("2-new-set")
+        app.buttons["Cancel"].tap()
+        makeSet("Color")
+        shot("3-set", after: 5)
+        app.buttons["swap"].tap()
+        let other = app.buttons["alternative"].firstMatch
+        if other.waitForExistence(timeout: 20) {
+            shot("4-swap", after: 3)
+            other.tap()
+        } else {
+            shot("4-swap-none")
+            app.buttons["Cancel"].tap()
+        }
+        app.swipeUp()
+        shot("5-set-details", after: 6)
+        let slider = app.sliders["matchEdit"]
+        if slider.exists, slider.isHittable { slider.adjust(toNormalizedSliderPosition: 1) }
+        app.swipeUp()
+        shot("6-songs", after: 4)
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.alerts["Saved to your Curator album"].waitForExistence(timeout: 120))
+        app.alerts.buttons["Not yet"].tap()
+        back()
+        for kind in ["Edit", "Best match"] { makeSet(kind); back() }
+        shot("7-sets", after: 4)
+        app.tabBars.buttons["Feed"].tap()
+        shot("8-feed", after: 4)
+        app.tabBars.buttons["Settings"].tap()
+        shot("9-settings")
+    }
+
+    /// The free plan stops at 3 sets a week and opens the Pro page.
+    func testTheFreePlanStopsAtThree() {
+        start("free")
+        for kind in ["Color", "Edit", "Best match"] {
+            makeSet(kind)
+            back()
+        }
+        app.buttons["makeSet"].tap()
+        XCTAssertTrue(app.staticTexts["Curator Pro"].waitForExistence(timeout: 10))
+        shot("pro")
+    }
+}

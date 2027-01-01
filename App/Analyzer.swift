@@ -1,0 +1,63 @@
+import CuratorCore
+import Photos
+import UIKit
+import Vision
+
+/// Measures one photo: color and edit with Curator's own code, the rest with the models built into iOS.
+enum Analyzer {
+    static func measure(_ asset: PHAsset) async -> PhotoTraits? {
+        guard let image = await Library.thumbnail(asset, side: 384) else { return nil }
+        return await Task.detached(priority: .utility) { traits(of: image, asset: asset) }.value
+    }
+
+    private static func traits(of image: CGImage, asset: PHAsset) -> PhotoTraits? {
+        guard let colors = pixels(image) else { return nil }
+        let handler = VNImageRequestHandler(cgImage: image)
+        let print = VNGenerateImageFeaturePrintRequest()
+        let classify = VNClassifyImageRequest()
+        let beauty = VNCalculateImageAestheticsScoresRequest()
+        let faces = VNDetectFaceRectanglesRequest()
+        let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
+        // One at a time, because a request that can't run (some can't in the simulator) would stop the others.
+        for request in [print, classify, beauty, faces, saliency] as [VNRequest] { try? handler.perform([request]) }
+
+        let labels = (classify.results ?? []).filter { $0.hasMinimumPrecision(0.7, forRecall: 0.1) }.prefix(6).map(\.identifier)
+        let score = beauty.results?.first
+        let found = (faces.results ?? []).filter { $0.confidence > 0.5 }
+        // Crops keep faces first, then whatever draws the eye. Vision counts from the bottom left.
+        var focus = CGPoint(x: 0.5, y: 0.5)
+        if let first = found.first {
+            let all = found.reduce(first.boundingBox) { $0.union($1.boundingBox) }
+            focus = CGPoint(x: all.midX, y: 1 - all.midY)
+        } else if let object = saliency.results?.first?.salientObjects?.max(by: { $0.confidence < $1.confidence }) {
+            focus = CGPoint(x: object.boundingBox.midX, y: 1 - object.boundingBox.midY)
+        }
+        return PhotoTraits(
+            id: asset.localIdentifier, date: asset.creationDate,
+            aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)),
+            palette: Palette.extract(from: colors), grade: Grade(pixels: colors),
+            content: print.results?.first.flatMap(numbers), labels: Array(labels),
+            quality: min(1, (score?.overallScore ?? 0) + (asset.isFavorite ? 0.3 : 0)), isUtility: score?.isUtility ?? false,
+            faces: found.count, focusX: Float(focus.x), focusY: Float(focus.y)
+        )
+    }
+
+    private static func numbers(_ print: VNFeaturePrintObservation) -> ContentPrint? {
+        guard print.elementType == .float else { return nil }
+        return ContentPrint(print.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self).prefix(print.elementCount)) })
+    }
+
+    /// Color needs very few pixels.
+    static func pixels(_ image: CGImage, side: Int = 56) -> [Lab]? {
+        var bytes = [UInt8](repeating: 255, count: side * side * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let drawn = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        return drawn ? PhotoTraits.colors(rgba: bytes) : nil
+    }
+}

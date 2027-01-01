@@ -1,0 +1,1 @@
+photo,carousel,grid,feed,planner,color,palette,aesthetic,photographer,creator,organizer,album,edit

@@ -1,0 +1,48 @@
+import SwiftUI
+
+@main
+struct CuratorApp: App {
+    @State private var model = AppModel()
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .environment(model.pro)
+                .tint(.ink)
+        }
+        .onChange(of: phase, initial: true) { _, now in
+            if now == .active { model.becameActive() }
+            if now == .background { model.save() }
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        Group {
+            switch model.access {
+            case .unknown, .denied: WelcomeView()
+            case .limited, .full:
+                TabView(selection: $model.tab) {
+                    Tab("Sets", systemImage: "square.stack", value: AppModel.Page.sets) { SetsView() }
+                    Tab("Feed", systemImage: "square.grid.3x3", value: AppModel.Page.feed) { FeedView() }
+                    Tab("Settings", systemImage: "gearshape", value: AppModel.Page.settings) { SettingsView() }
+                }
+            }
+        }
+        .sheet(item: $model.paywall) { ProView(reason: $0) }
+        .alert("Curator", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
+            Button("OK") {}
+        } message: { Text(model.problem ?? "") }
+    }
+}
+
+extension Color {
+    static let paper = Color("Paper")
+    static let ink = Color("Ink")
+}

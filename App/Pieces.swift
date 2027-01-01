@@ -1,0 +1,166 @@
+import CuratorCore
+import SwiftUI
+
+/// One photo, cropped and edited the way it will be exported.
+struct Photo: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+    var format: Format = .original
+    var side: CGFloat = 600
+    var shift: GradeShift?
+    @State private var image: UIImage?
+    @State private var shown: UIImage?
+    @State private var isMissing = false
+
+    private static let cache = NSCache<NSString, UIImage>()
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(placeholder)
+            if let picture = shown ?? image { Image(uiImage: picture).resizable().scaledToFill() }
+            if isMissing { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isImage)
+        .task(id: "\(id)\(format.rawValue)\(Int(side))") { await load() }
+        .task(id: shift) { await edit() }
+    }
+
+    private var traits: PhotoTraits? { model.traits[id] }
+    /// The photo's own main color until it loads.
+    private var placeholder: Color { traits?.palette.first.map { Color($0.color) } ?? .gray.opacity(0.2) }
+    private var label: String {
+        let what = (traits?.labels.prefix(3) ?? []).map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
+        return what.isEmpty ? "Photo" : "Photo: \(what)"
+    }
+
+    private func load() async {
+        let key = "\(id)|\(format.rawValue)|\(Int(side))" as NSString
+        if let ready = Self.cache.object(forKey: key) {
+            image = ready
+        } else {
+            guard let found = await Library.picture(id, side: side), !Task.isCancelled else {
+                if !Task.isCancelled { isMissing = image == nil }
+                return
+            }
+            let focus = CGPoint(x: CGFloat(traits?.focusX ?? 0.5), y: CGFloat(traits?.focusY ?? 0.5)), format = format
+            let cropped = await Task.detached { Self.crop(found, to: format, focus: focus) }.value
+            Self.cache.setObject(cropped, forKey: key)
+            image = cropped
+        }
+        isMissing = false
+        await edit()
+    }
+
+    private func edit() async {
+        guard let image, let shift else { shown = nil; return }
+        let made = await Task.detached { Renderer.preview(image, shift: shift) }.value
+        if !Task.isCancelled { shown = made }
+    }
+
+    nonisolated private static func crop(_ image: UIImage, to format: Format, focus: CGPoint) -> UIImage {
+        guard format != .original, let whole = image.cgImage, image.imageOrientation == .up else { return image }
+        let c = format.crop(width: Double(whole.width), height: Double(whole.height), focusX: focus.x, focusY: focus.y)
+        return whole.cropping(to: CGRect(x: c.x, y: c.y, width: c.width, height: c.height)).map { UIImage(cgImage: $0) } ?? image
+    }
+}
+
+extension Color {
+    init(_ lab: Lab) {
+        let c = lab.rgb
+        self.init(.sRGB, red: Double(c.red), green: Double(c.green), blue: Double(c.blue))
+    }
+}
+
+/// A set's real colors, each as wide as its share.
+struct PaletteBar: View {
+    let palette: [Swatch]
+    var height: CGFloat = 10
+
+    var body: some View {
+        GeometryReader { space in
+            HStack(spacing: 0) {
+                ForEach(Array(palette.enumerated()), id: \.offset) { _, s in
+                    Color(s.color).frame(width: space.size.width * CGFloat(s.weight))
+                }
+            }
+        }
+        .frame(height: height)
+        .accessibilityElement()
+        .accessibilityLabel("Colors: " + palette.map { Words.name(of: $0.color) }.joined(separator: ", "))
+    }
+}
+
+/// Loose color tiles that sort themselves. It's what the app does, before there are any photos to show.
+struct SortingTiles: View {
+    var isSorted: Bool
+    private static let columns = 6
+    private static let tiles: [Lab] = (0..<30).map { i in
+        let hue = Float(i / 6) * 1.15 + 0.5, step = Float(i % 6)
+        return Lab(l: 0.42 + step * 0.085, a: cosf(hue) * (0.1 - step * 0.008), b: sinf(hue) * (0.1 - step * 0.008))
+    }
+    private static let loose: [Int] = (0..<30).map { ($0 * 11 + 7) % 30 }
+
+    var body: some View {
+        GeometryReader { space in
+            let gap: CGFloat = 4
+            let w = (space.size.width - gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
+            let h = (space.size.height - gap * 4) / 5
+            ForEach(Self.tiles.indices, id: \.self) { i in
+                let place = isSorted ? i : Self.loose[i]
+                Rectangle().fill(Color(Self.tiles[i])).frame(width: w, height: h)
+                    .offset(x: CGFloat(place % Self.columns) * (w + gap), y: CGFloat(place / Self.columns) * (h + gap))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct BigButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .foregroundStyle(Color.paper)
+            .background(Color.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.35), in: .rect(cornerRadius: 14))
+    }
+}
+
+extension Font {
+    static let wall = Font.system(.title2, weight: .semibold).width(.expanded)
+    static let wallSmall = Font.system(.headline, weight: .semibold).width(.expanded)
+    static let wallLarge = Font.system(.largeTitle, weight: .semibold).width(.expanded)
+}
+
+extension Lens {
+    var title: String {
+        switch self {
+        case .blend: "Best match"
+        case .color: "Color"
+        case .edit: "Edit"
+        case .subject: "Subject"
+        case .moment: "Moment"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .blend: "Color, edit and what's in the photos"
+        case .color: "The same palette, whatever they show"
+        case .edit: "The same filter, tones and contrast"
+        case .subject: "The same kind of thing or place"
+        case .moment: "One day or trip, best shots only"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .blend: "sparkles.rectangle.stack"
+        case .color: "paintpalette"
+        case .edit: "camera.filters"
+        case .subject: "mountain.2"
+        case .moment: "calendar"
+        }
+    }
+}

@@ -1,0 +1,75 @@
+import CuratorCore
+import PhotosUI
+import SwiftUI
+
+/// How a set will look on a profile, above what's already there.
+struct FeedView: View {
+    @Environment(AppModel.self) private var model
+    @State private var picked: [PhotosPickerItem] = []
+
+    private var planned: [PhotoSet] { model.saved.sets.filter { $0.posted == nil } }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if model.feed.isEmpty {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("See it before you post it").font(.wall)
+                            Text("Pick your last few posts from your photos. Your sets appear above them, cropped the way a profile shows them.").foregroundStyle(.secondary)
+                            picker("Choose your posts").buttonStyle(BigButton())
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    if !planned.isEmpty || !model.feed.isEmpty { grid }
+                    if !model.feed.isEmpty {
+                        let palette = Palette.combined(model.feed.compactMap { model.traits[$0]?.palette })
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Your feed's colors").font(.wallSmall)
+                            PaletteBar(palette: palette, height: 28)
+                            Text(palette.prefix(4).map { Words.name(of: $0.color) }.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
+                            Text("Turn on “Fit my feed” when you make a set to stay close to these.").font(.subheadline).foregroundStyle(.secondary)
+                            picker("Change your posts").font(.subheadline)
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                }
+                .padding(.vertical, 12)
+                .frame(maxWidth: 640).frame(maxWidth: .infinity)
+            }
+            .background(Color.paper)
+            .navigationTitle("Feed")
+        }
+        .onChange(of: picked) { _, new in
+            let ids = new.compactMap(\.itemIdentifier)
+            guard !ids.isEmpty else { return }
+            model.saved.feed = ids
+            model.save()
+            Task { await model.measureNow(ids) }
+        }
+    }
+
+    private func picker(_ title: String) -> some View {
+        PhotosPicker(title, selection: $picked, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .images, photoLibrary: .shared())
+    }
+
+    private var grid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+            ForEach(planned) { set in
+                if let first = set.photos.first {
+                    Button { model.tab = .sets; model.path = [set.id] } label: {
+                        tile(first).overlay(alignment: .bottomLeading) {
+                            Text("Planned").font(.caption2.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.6)).padding(6)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            ForEach(Array(model.feed.enumerated()), id: \.offset) { _, id in tile(id) }
+        }
+    }
+
+    private func tile(_ id: String) -> some View {
+        Color.clear.aspectRatio(0.75, contentMode: .fit).overlay { Photo(id: id, format: .tall, side: 420) }.clipped().contentShape(.rect)
+    }
+}

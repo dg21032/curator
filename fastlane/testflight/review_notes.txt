@@ -1,0 +1,1 @@
+No account is needed. Curator needs access to Photos. It groups the photos already on the device, so please use a device with at least 25 photos. Photos are analyzed on the device with Apple's Vision framework and are never uploaded. Song suggestions use Apple's iTunes Search API, with links to Apple Music. Pro opens from Settings > See Curator Pro.
