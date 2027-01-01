@@ -1,4 +1,6 @@
+import CoreML
 import CuratorCore
+import os
 import Photos
 import UIKit
 import Vision
@@ -7,8 +9,15 @@ import Vision
 enum Analyzer {
     static func measure(_ asset: PHAsset) async -> PhotoTraits? {
         guard let image = await Library.thumbnail(asset, side: 384) else { return nil }
-        return await Task.detached(priority: .utility) { traits(of: image, asset: asset) }.value
+        // Vision blocks its thread while it works. Swift's own threads are few and shared, and blocking them all stops
+        // everything, so Vision gets a queue of its own.
+        return await withCheckedContinuation { done in
+            queue.async { done.resume(returning: traits(of: image, asset: asset)) }
+        }
     }
+
+    private static let queue = DispatchQueue(label: "measure", qos: .utility, attributes: .concurrent)
+    private static let log = Logger(subsystem: "com.dg21032.curator", category: "measure")
 
     private static func traits(of image: CGImage, asset: PHAsset) -> PhotoTraits? {
         guard let colors = pixels(image) else { return nil }
@@ -19,7 +28,15 @@ enum Analyzer {
         let faces = VNDetectFaceRectanglesRequest()
         let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
         // One at a time, because a request that can't run (some can't in the simulator) would stop the others.
-        for request in [print, classify, beauty, faces, saliency] as [VNRequest] { try? handler.perform([request]) }
+        for request in [print, classify, beauty, faces, saliency] as [VNRequest] {
+            #if targetEnvironment(simulator)
+            // The simulator has no Neural Engine.
+            if let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { true } else { false } }) { request.setComputeDevice(cpu, for: .main) }
+            #endif
+            let start = Date()
+            do { try handler.perform([request]) } catch { log.error("FAILED \(String(describing: type(of: request)), privacy: .public): \(error.localizedDescription, privacy: .public)") }
+            log.debug("TOOK \(String(describing: type(of: request)), privacy: .public) \(Date().timeIntervalSince(start), format: .fixed(precision: 2), privacy: .public)s")
+        }
 
         let labels = (classify.results ?? []).filter { $0.hasMinimumPrecision(0.7, forRecall: 0.1) }.prefix(6).map(\.identifier)
         let score = beauty.results?.first

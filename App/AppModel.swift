@@ -115,26 +115,25 @@ final class AppModel {
             let new = assets.filter { traits[$0.localIdentifier] == nil && !unreadable.contains($0.localIdentifier) }
             guard !new.isEmpty else { return }
             isReading = true
-            var sinceSave = 0
-            for start in stride(from: 0, to: new.count, by: 24) {
-                if Task.isCancelled { return }
-                let part = new[start..<min(start + 24, new.count)]
-                let found = await withTaskGroup(of: (String, PhotoTraits?).self) { group in
-                    // Four at a time keeps the phone cool.
-                    var waiting = part.makeIterator()
-                    for _ in 0..<4 {
-                        if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
-                    }
-                    var all: [(String, PhotoTraits?)] = []
-                    while let one = await group.next() {
-                        all.append(one)
-                        if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
-                    }
-                    return all
+            await withTaskGroup(of: (String, PhotoTraits?).self) { group in
+                // A few at a time keeps the phone cool.
+                var waiting = new.makeIterator()
+                for _ in 0..<3 {
+                    if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
                 }
-                for (id, t) in found { if let t { traits[id] = t } else { unreadable.insert(id) } }
-                sinceSave += found.count
-                if sinceSave >= 500 { sinceSave = 0; saveTraits() }
+                var found: [(String, PhotoTraits?)] = []
+                var sinceSave = 0
+                while let one = await group.next() {
+                    if Task.isCancelled { return }
+                    found.append(one)
+                    if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
+                    // The screen updates every few photos. Every single one would be wasted work in a big library.
+                    guard found.count >= 8 || group.isEmpty else { continue }
+                    for (id, t) in found { if let t { traits[id] = t } else { unreadable.insert(id) } }
+                    sinceSave += found.count
+                    found = []
+                    if sinceSave >= 500 { sinceSave = 0; saveTraits() }
+                }
             }
             saveTraits()
         }

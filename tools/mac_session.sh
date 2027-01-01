@@ -31,10 +31,23 @@ phone() { # name: starts that simulator with the sample photos in it
   limit 180 xcrun simctl addmedia "$D" Samples/*.jpg
   note "SIMULATOR UP"
 }
+ready() { # installs the app and lets it measure the sample photos first, because that keeps every core of this small Mac busy
+  xcrun simctl terminate "$D" $BUNDLE_ID 2> /dev/null; xcrun simctl uninstall "$D" $BUNDLE_ID 2> /dev/null
+  xcrun simctl install "$D" build/Build/Products/Debug-iphonesimulator/Curator.app; xcrun simctl privacy "$D" grant photos $BUNDLE_ID
+  limit 60 xcrun simctl launch "$D" $BUNDLE_ID -plan pro > /dev/null
+  local data; data=$(xcrun simctl get_app_container "$D" $BUNDLE_ID data)
+  for i in $(seq 90); do
+    if [ -f "$data/Library/Application Support/traits.plist" ]; then note "PHOTOS MEASURED"; timings; xcrun simctl terminate "$D" $BUNDLE_ID; return; fi
+    # What the app is doing, if it's taking long.
+    [ "$i" = 15 ] && { sample "$(pgrep -x Curator | head -1)" 3 -mayDie 2> /dev/null | head -150 > "$out/sample.txt"; ps -Ao pcpu,comm -r | head -12 >> "$out/sample.txt"; }
+    sleep 4
+  done
+  note "PHOTOS NOT MEASURED"; timings
+}
+timings() { limit 60 xcrun simctl spawn "$D" log show --last 8m --debug --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "(TOOK|FAILED) .*" | head -60 > "$out/vision.txt"; }
 taps() { # folder for pictures, then test names
   local folder=$1; shift; mkdir -p "$folder"; local only=(); for t in "$@"; do only+=("-only-testing:CuratorUITests/CuratorUITests/$t"); done
-  xcrun simctl uninstall "$D" $BUNDLE_ID 2> /dev/null; xcrun simctl keychain "$D" reset
-  xcrun simctl install "$D" build/Build/Products/Debug-iphonesimulator/Curator.app; xcrun simctl privacy "$D" grant photos $BUNDLE_ID
+  xcrun simctl keychain "$D" reset; ready
   TEST_RUNNER_SHOTS="$folder" limit 1500 xcodebuild test-without-building $project -destination "id=$D" "${only[@]}" CODE_SIGNING_ALLOWED=NO > test.log 2>&1
   grep -E "error: |Executed [0-9]+ test|TEST EXECUTE|passed \(|failed \(" test.log | sort -u | head -40 >> "$out/result.txt"
   for report in $(find ~/Library/Logs/DiagnosticReports -name 'Curator*.ips' -newer "$out/sha.txt" 2>/dev/null | head -2); do
@@ -48,12 +61,11 @@ taps() { # folder for pictures, then test names
 duo() { # folder for pictures
   local to=$1 hinge=$RUNNER_TEMP/hinge gone=""; mkdir -p "$to"
   [ -d "$hinge" ] || { git clone -q https://github.com/artemnovichkov/hinge "$hinge" && git -C "$hinge" checkout -q 8dd901d7042e2235d94ec0476f027571147d4c10; }
-  xcrun simctl shutdown all; phone "iPhone Duo"; export HINGE_DEVICE=$D
-  xcrun simctl install "$D" build/Build/Products/Debug-iphonesimulator/Curator.app; xcrun simctl privacy "$D" grant photos $BUNDLE_ID
+  export HINGE_DEVICE=$D
   fold() { limit 60 "$hinge/bin/hinge" "$@" > /dev/null 2>> "$out/duo.txt"; }
   show() { limit 60 xcrun simctl launch --terminate-running-process "$D" $BUNDLE_ID -plan pro -show "$1" > /dev/null; sleep "${2:-8}"; }
   snap() { fold screenshot "$to/$1.png"; xcrun simctl spawn "$D" launchctl list | grep -q "UIKitApplication:$BUNDLE_ID" || gone="$gone $1"; }
-  show sets 60 # the first start measures the photos
+  xcrun simctl terminate "$D" $BUNDLE_ID 2> /dev/null; show sets 25
   for s in set sets feed; do show $s; snap "closed-$s"; done
   fold open --wait; fold orient portrait; sleep 3
   for s in set sets feed; do show $s; snap "book-$s"; fold 100; sleep 3; snap "book-half-$s"; fold open; sleep 1; done
@@ -82,7 +94,7 @@ while :; do
   if xcodebuild build-for-testing $project -destination 'generic/platform=iOS Simulator' $fast > build.log 2>&1; then
     note "BUILD OK"; grep "warning:" build.log | grep -v appintents | sort -u | head -20 >> "$out/result.txt"; publish "Built ${sha::7}"
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
-      phone "iPhone 17"
+      phone "iPhone Duo" # closed, it's like any other iPhone
       taps "$out/shots" testASetFromStartToFinish testTheFreePlanStopsAtThree && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       duo "$out/shots/duo" || passed=""
