@@ -51,12 +51,19 @@ public struct Grade: Codable, Hashable, Sendable {
 
     /// Each part is divided by how much it usually varies between photos, so none of them drowns out the rest.
     public func distance(to other: Grade) -> Float {
-        func part(_ x: Float, _ y: Float, _ usual: Float, _ weight: Float) -> Float { powf((x - y) / usual, 2) * weight }
-        let sum = part(black, other.black, 0.12, 1.2) + part(white, other.white, 0.12, 0.8)
-            + part(middle, other.middle, 0.2, 0.8) + part(contrast, other.contrast, 0.07, 1)
-            + part(chroma, other.chroma, 0.04, 1.2)
-            + part(shadowA, other.shadowA, 0.03, 0.6) + part(shadowB, other.shadowB, 0.04, 0.8)
-            + part(highlightA, other.highlightA, 0.03, 0.6) + part(highlightB, other.highlightB, 0.04, 0.8)
+        func part(_ x: Float, _ y: Float, _ usual: Float, _ weight: Float) -> Float {
+            let d = (x - y) / usual
+            return d * d * weight
+        }
+        var sum: Float = part(black, other.black, 0.12, 1.2)
+        sum += part(white, other.white, 0.12, 0.8)
+        sum += part(middle, other.middle, 0.2, 0.8)
+        sum += part(contrast, other.contrast, 0.07, 1)
+        sum += part(chroma, other.chroma, 0.04, 1.2)
+        sum += part(shadowA, other.shadowA, 0.03, 0.6)
+        sum += part(shadowB, other.shadowB, 0.04, 0.8)
+        sum += part(highlightA, other.highlightA, 0.03, 0.6)
+        sum += part(highlightB, other.highlightB, 0.04, 0.8)
         return (sum / 7.8).squareRoot()
     }
 }

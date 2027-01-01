@@ -103,11 +103,14 @@ public struct SetBuilder: Sendable {
             guard let set = grow(from: start, pool: pool.filter { $0.id != start.id }, request: request) else { continue }
             let ids = Set(set.map(\.id))
             let overlap = request.earlier.map { Float($0.intersection(ids).count) / Float(ids.count) }.max() ?? 0
-            var score = coherence(set, lens: request.lens) + 0.25 * set.reduce(0) { $0 + $1.quality } / Float(set.count)
+            let size = Float(set.count)
+            let quality = set.reduce(Float(0)) { $0 + $1.quality } / size
+            var score: Float = coherence(set, lens: request.lens) + 0.25 * quality
             score -= overlap * 1.5
-            score -= Float(request.count - set.count) / Float(request.count) * 0.5
+            score -= (1 - size / Float(request.count)) * 0.5
             if !request.feed.isEmpty {
-                score += 0.8 * set.reduce(Float(0)) { total, p in total + fit(p, feed: request.feed) } / Float(set.count)
+                let fits = set.reduce(Float(0)) { total, p in total + fit(p, feed: request.feed) } / size
+                score += 0.8 * fits
             }
             if overlap < 0.8, score > (best?.score ?? -.infinity) { best = (set, score) }
         }
@@ -120,15 +123,19 @@ public struct SetBuilder: Sendable {
         guard !rest.isEmpty else { return [] }
         let taken = Set(ids)
         let near = lens == .moment ? rest.compactMap(\.date) : []
-        return usable(excluding: excluded)
-            .filter { p in !taken.contains(p.id) && !rest.contains { isRepeat(p, $0) } }
-            .filter { p in
-                guard let low = near.min(), let high = near.max(), let date = p.date else { return lens != .moment }
-                return date > low.addingTimeInterval(-Self.momentSpan) && date < high.addingTimeInterval(Self.momentSpan)
+        var found: [(photo: PhotoTraits, score: Float)] = []
+        for p in usable(excluding: excluded) where !taken.contains(p.id) {
+            if rest.contains(where: { isRepeat(p, $0) }) { continue }
+            if lens == .moment {
+                guard let low = near.min(), let high = near.max(), let date = p.date else { continue }
+                if date < low.addingTimeInterval(-Self.momentSpan) || date > high.addingTimeInterval(Self.momentSpan) { continue }
             }
-            .map { p in (p, rest.reduce(Float(0)) { $0 + Similarity.score(p, $1, lens: lens) } / Float(rest.count) + 0.1 * p.quality) }
-            .sorted { $0.1 > $1.1 }
-            .prefix(limit).map(\.0)
+            var total: Float = 0
+            for r in rest { total += Similarity.score(p, r, lens: lens) }
+            found.append((photo: p, score: total / Float(rest.count) + 0.1 * p.quality))
+        }
+        found.sort { $0.score > $1.score }
+        return found.prefix(limit).map(\.photo)
     }
 
     public func match(of ids: [String]) -> SetMatch { match(ids.compactMap { self[$0] }) }
