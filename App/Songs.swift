@@ -36,13 +36,27 @@ enum SongFinder {
     }
 }
 
-/// Plays one 30-second preview at a time.
+/// A set's songs, and the one 30-second preview that's playing.
 @MainActor
 @Observable
-final class SongPlayer {
+final class SongBox {
+    private(set) var songs: [Song]?
+    var roll = 0
+    @ObservationIgnored private var loaded: Int?
     private(set) var playing: Int?
     @ObservationIgnored private var player: AVPlayer?
     @ObservationIgnored private var end: NSObjectProtocol?
+
+    /// Does nothing when this page was only laid out again.
+    func load(_ mood: Mood, first: Int) async {
+        guard loaded != roll else { return }
+        stop()
+        let wanted = roll
+        let found = await SongFinder.songs(for: mood, roll: first + wanted, artists: 3)
+        guard wanted == roll, !Task.isCancelled else { return }
+        songs = found
+        loaded = wanted
+    }
 
     func toggle(_ song: Song) {
         if playing == song.id { stop(); return }

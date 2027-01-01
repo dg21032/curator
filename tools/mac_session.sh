@@ -43,6 +43,27 @@ taps() { # folder for pictures, then test names
   grep -q "TEST EXECUTE SUCCEEDED" test.log
 }
 
+# iPhone Duo closed, open like a book, propped up, and folded in the middle of things. Apple has no command for folding the
+# simulator. hinge is a small script, fixed to the version that was reviewed for Holdfast.
+duo() { # folder for pictures
+  local to=$1 hinge=$RUNNER_TEMP/hinge gone=""; mkdir -p "$to"
+  [ -d "$hinge" ] || { git clone -q https://github.com/artemnovichkov/hinge "$hinge" && git -C "$hinge" checkout -q 8dd901d7042e2235d94ec0476f027571147d4c10; }
+  xcrun simctl shutdown all; phone "iPhone Duo"; export HINGE_DEVICE=$D
+  xcrun simctl install "$D" build/Build/Products/Debug-iphonesimulator/Curator.app; xcrun simctl privacy "$D" grant photos $BUNDLE_ID
+  fold() { limit 60 "$hinge/bin/hinge" "$@" > /dev/null 2>> "$out/duo.txt"; }
+  show() { limit 60 xcrun simctl launch --terminate-running-process "$D" $BUNDLE_ID -plan pro -show "$1" > /dev/null; sleep "${2:-8}"; }
+  snap() { fold screenshot "$to/$1.png"; xcrun simctl spawn "$D" launchctl list | grep -q "UIKitApplication:$BUNDLE_ID" || gone="$gone $1"; }
+  show sets 60 # the first start measures the photos
+  for s in set sets feed; do show $s; snap "closed-$s"; done
+  fold open --wait; fold orient portrait; sleep 3
+  for s in set sets feed; do show $s; snap "book-$s"; fold 100; sleep 3; snap "book-half-$s"; fold open; sleep 1; done
+  fold orient landscape-left; sleep 3
+  for s in set sets; do show $s; fold 100; sleep 3; snap "propped-$s"; fold open; sleep 1; done
+  # The same page through opening and closing, without starting again.
+  fold orient portrait; sleep 2; show set; fold close --wait; sleep 3; snap fold-1-closed; fold open --wait; sleep 3; snap fold-2-open
+  note "DUO DONE"; [ -z "$gone" ] || { echo "DUO: the app wasn't running for$gone" >> "$out/result.txt"; return 1; }
+}
+
 if [ -n "$UPLOADED_SHA" ]; then
   echo "$UPLOADED_SHA" > "$out/sha.txt"
   { echo "UPLOAD $UPLOAD of ${UPLOADED_SHA::7}"; [ "$UPLOAD" = success ] || grep -iE "error|create the|invalid|denied" "$RUNNER_TEMP/upload.log" | tail -25; } | tee "$out/result.txt" >> "$RUNNER_TEMP/uploads.txt"
@@ -63,12 +84,13 @@ while :; do
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone 17"
       taps "$out/shots" testASetFromStartToFinish testTheFreePlanStopsAtThree && passed=1
-      note "TESTS DONE"
+      note "TESTS DONE"; publish "Tested ${sha::7}"
+      duo "$out/shots/duo" || passed=""
     fi
     if [ -n "$passed" ] && echo "$message" | grep -qF "[store]"; then
       xcrun simctl shutdown all; phone "iPhone 17 Pro Max"; taps "$RUNNER_TEMP/store/APP_IPHONE_67" testASetFromStartToFinish testTheFreePlanStopsAtThree || note "STORE PICTURES INCOMPLETE"
     fi
-    sips -Z 1100 "$out"/shots/*.png > /dev/null 2>&1
+    sips -Z 1100 "$out"/shots/*.png "$out"/shots/duo/*.png > /dev/null 2>&1
   else
     { echo "BUILD FAILED"; grep "error:" build.log | sort -u | head -80; } >> "$out/result.txt"
   fi

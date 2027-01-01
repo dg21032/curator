@@ -5,21 +5,30 @@ import SwiftUI
 struct SetsView: View {
     @Environment(AppModel.self) private var model
     @State private var isChoosing = false
+    @State private var room = Room()
+
+    /// Two columns with the fold between them, or one.
+    private var columns: [GridItem] {
+        guard room.isWide else { return [GridItem(.flexible())] }
+        return [GridItem(.fixed(max(0, room.middle - Room.gap / 2)), spacing: Room.gap), GridItem(.flexible())]
+    }
 
     var body: some View {
         @Bindable var model = model
         NavigationStack(path: $model.path) {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 36) {
+                VStack(alignment: .leading, spacing: 24) {
                     if model.isReading { ReadingLine() }
                     if model.saved.sets.isEmpty { empty }
-                    ForEach(model.saved.sets) { set in
-                        NavigationLink(value: set.id) { SetCard(set: set) }.buttonStyle(.plain)
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
+                        ForEach(model.saved.sets) { set in
+                            NavigationLink(value: set.id) { SetCard(set: set) }.buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(.vertical, 12)
-                .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
+            .measures($room)
             .background(Color.paper)
             .navigationTitle("Sets")
             .navigationDestination(for: UUID.self) { SetView(id: $0) }
@@ -29,8 +38,9 @@ struct SetsView: View {
     }
 
     private var empty: some View {
+        // In a wide page this stays on one side of the fold.
         VStack(alignment: .leading, spacing: 14) {
-            SortingTiles(isSorted: !model.isReading).frame(height: 220).animation(.spring(duration: 1.3), value: model.isReading)
+            SortingTiles(isSorted: !model.isReading).frame(height: room.isShort ? 120 : 220).animation(.spring(duration: 1.3), value: model.isReading)
             if model.total == 0, !model.isReading {
                 Text("No photos yet").font(.wall)
                 Text("Curator can't see any photos. If you gave it only a few, add more in Settings.").foregroundStyle(.secondary)
@@ -41,22 +51,34 @@ struct SetsView: View {
             }
         }
         .padding(.horizontal, 20)
+        .frame(width: room.isWide ? room.middle : nil)
     }
 
     private var bar: some View {
-        VStack(spacing: 8) {
+        // The button never crosses the fold: in a wide page it's on the right, and the count is on the left.
+        let layout = room.isWide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 8))
+        return layout {
+            if room.isWide { countLine.padding(.horizontal, 20).frame(width: room.middle, alignment: .leading) }
             Button("Make a set") { if model.setsLeft == 0 { model.paywall = .sets } else { isChoosing = true } }
                 .buttonStyle(BigButton())
                 .disabled(!model.isReady)
                 .accessibilityIdentifier("makeSet")
-            if let left = model.setsLeft {
-                Text(left == 0 ? "New sets on \(WeeklySets().renews().formatted(.dateTime.weekday(.wide)))" : "\(left) of \(WeeklySets.free) free sets left this week")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+                .padding(.horizontal, 20)
+            if !room.isWide { countLine }
         }
-        .frame(maxWidth: 600).frame(maxWidth: .infinity)
-        .padding(.horizontal, 20).padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
         .background(.bar)
+    }
+
+    @ViewBuilder
+    private var countLine: some View {
+        if let left = model.setsLeft {
+            Text(left == 0 ? "New sets on \(WeeklySets().renews().formatted(.dateTime.weekday(.wide)))" : "\(left) of \(WeeklySets.free) free sets left this week")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else if room.isWide {
+            Text("\(model.saved.sets.count) sets").font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 

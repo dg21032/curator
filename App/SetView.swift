@@ -15,6 +15,10 @@ struct SetView: View {
     @State private var isRenaming = false
     @State private var newTitle = ""
     @State private var isSaved = false
+    @State private var room = Room()
+    // Kept here, above the two layouts, so opening or closing an iPhone Duo never stops a song or loses anything.
+    @State private var songs = SongBox()
+    @State private var ideas: [String] = []
 
     struct PhotoID: Identifiable { let id: String }
     struct Shared: Identifiable { let id = UUID(); let files: [URL] }
@@ -24,27 +28,37 @@ struct SetView: View {
     }
 
     private func content(_ set: PhotoSet) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                VStack(spacing: 0) {
-                    carousel(set)
-                    PaletteBar(palette: Palette.combined(model.photos(set).map(\.palette)), height: 12)
+        Group {
+            if room.isWide {
+                Panes {
+                    VStack(spacing: 16) {
+                        pictures(set)
+                        if !room.isShort { strip(set) }
+                    }
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } secondary: {
+                    ScrollView { details(set, showsStrip: room.isShort).padding(.vertical, 16) }
+                        .safeAreaInset(edge: .bottom) { bar(set) }
                 }
-                strip(set)
-                shape(set)
-                match(set)
-                edit(set)
-                SongsView(set: set)
-                if Captions.isAvailable { CaptionsView(set: set) }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        pictures(set)
+                        details(set, showsStrip: true)
+                    }
+                    .padding(.bottom, 24)
+                }
+                .safeAreaInset(edge: .bottom) { bar(set) }
             }
-            .padding(.bottom, 24)
-            .frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .measures($room)
+        .onDisappear { songs.stop() }
         .background(Color.paper)
         .navigationTitle(set.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { menu(set) }
-        .safeAreaInset(edge: .bottom) { bar(set) }
         .sheet(item: $swapping) { SwapView(setID: id, photo: $0.id) { current = $0 } }
         .sheet(item: $around) { MakeSetView(seed: $0.id) }
         .sheet(item: $sharing) { ShareSheet(files: $0.files) }
@@ -57,6 +71,24 @@ struct SetView: View {
             Button("Mark as posted") { model.change(id) { $0.posted = Date() } }
             Button("Not yet", role: .cancel) {}
         } message: { Text("The photos are in order and newest in your library. Posted photos won't be suggested again.") }
+    }
+
+    private func pictures(_ set: PhotoSet) -> some View {
+        VStack(spacing: 0) {
+            carousel(set)
+            PaletteBar(palette: Palette.combined(model.photos(set).map(\.palette)), height: 12)
+        }
+    }
+
+    private func details(_ set: PhotoSet, showsStrip: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 28) {
+            if showsStrip { strip(set) }
+            shape(set)
+            match(set)
+            edit(set)
+            SongsView(set: set, box: songs)
+            if Captions.isAvailable { CaptionsView(set: set, ideas: $ideas) }
+        }
     }
 
     // MARK: Photos
@@ -304,9 +336,7 @@ struct SongsView: View {
     @Environment(ProStore.self) private var pro
     @Environment(\.openURL) private var openURL
     let set: PhotoSet
-    @State private var songs: [Song]?
-    @State private var roll = 0
-    @State private var preview = SongPlayer()
+    let box: SongBox
 
     private var mood: Mood { Mood(photos: model.photos(set)) }
 
@@ -316,11 +346,11 @@ struct SongsView: View {
                 Text("Songs").font(.wallSmall)
                 Text(mood.title).font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                Button("Other songs") { if pro.isPro { roll += 1 } else { model.paywall = .songs } }.font(.subheadline)
+                Button("Other songs") { if pro.isPro { box.roll += 1 } else { model.paywall = .songs } }.font(.subheadline)
             }
-            if let songs, songs.isEmpty {
+            if let songs = box.songs, songs.isEmpty {
                 Text("Songs need an internet connection.").font(.subheadline).foregroundStyle(.secondary)
-            } else if let songs {
+            } else if let songs = box.songs {
                 ForEach(songs.prefix(pro.isPro ? 9 : 3)) { row($0) }
                 Text("Previews from Apple Music. To use a song, add it in the app you post with. Business accounts can often use fewer songs.").font(.footnote).foregroundStyle(.secondary)
             } else {
@@ -328,23 +358,18 @@ struct SongsView: View {
             }
         }
         .padding(.horizontal, 20)
-        .task(id: roll) {
-            preview.stop()
-            let found = await SongFinder.songs(for: mood, roll: Int(set.id.uuid.0 % 7) + roll, artists: 3)
-            if !Task.isCancelled { songs = found }
-        }
-        .onDisappear { preview.stop() }
+        .task(id: box.roll) { await box.load(mood, first: Int(set.id.uuid.0 % 7)) }
     }
 
     private func row(_ song: Song) -> some View {
         HStack(spacing: 12) {
-            Button { preview.toggle(song) } label: {
+            Button { box.toggle(song) } label: {
                 AsyncImage(url: song.artworkUrl100) { $0.resizable() } placeholder: { Color.ink.opacity(0.1) }
                     .frame(width: 48, height: 48)
-                    .overlay { Image(systemName: preview.playing == song.id ? "pause.fill" : "play.fill").foregroundStyle(.white).shadow(radius: 4) }
+                    .overlay { Image(systemName: box.playing == song.id ? "pause.fill" : "play.fill").foregroundStyle(.white).shadow(radius: 4) }
                     .clipShape(.rect(cornerRadius: 6))
             }
-            .accessibilityLabel(preview.playing == song.id ? "Stop \(song.trackName)" : "Play a preview of \(song.trackName)")
+            .accessibilityLabel(box.playing == song.id ? "Stop \(song.trackName)" : "Play a preview of \(song.trackName)")
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.trackName).font(.subheadline.weight(.medium)).lineLimit(1)
                 Text(song.artistName).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -359,7 +384,7 @@ private struct CaptionsView: View {
     @Environment(AppModel.self) private var model
     @Environment(ProStore.self) private var pro
     let set: PhotoSet
-    @State private var ideas: [String] = []
+    @Binding var ideas: [String]
     @State private var isWriting = false
     @State private var copied: String?
 

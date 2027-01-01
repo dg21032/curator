@@ -6,37 +6,32 @@ import SwiftUI
 struct FeedView: View {
     @Environment(AppModel.self) private var model
     @State private var picked: [PhotosPickerItem] = []
+    @State private var room = Room()
 
     private var planned: [PhotoSet] { model.saved.sets.filter { $0.posted == nil } }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if model.feed.isEmpty {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text("See it before you post it").font(.wall)
-                            Text("Pick your last few posts from your photos. Your sets appear above them, cropped the way a profile shows them.").foregroundStyle(.secondary)
-                            picker("Choose your posts").buttonStyle(BigButton())
-                        }
-                        .padding(.horizontal, 20)
+            Group {
+                if room.isWide, !isEmpty {
+                    Panes {
+                        ScrollView { grid.padding(.vertical, 12) }
+                    } secondary: {
+                        ScrollView { words.padding(.vertical, 12) }
                     }
-                    if !planned.isEmpty || !model.feed.isEmpty { grid }
-                    if !model.feed.isEmpty {
-                        let palette = Palette.combined(model.feed.compactMap { model.traits[$0]?.palette })
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Your feed's colors").font(.wallSmall)
-                            PaletteBar(palette: palette, height: 28)
-                            Text(palette.prefix(4).map { Words.name(of: $0.color) }.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
-                            Text("Turn on “Fit my feed” when you make a set to stay close to these.").font(.subheadline).foregroundStyle(.secondary)
-                            picker("Change your posts").font(.subheadline)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if model.feed.isEmpty { words; grid } else { grid; words }
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: room.isWide ? room.middle : .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.vertical, 12)
-                .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .measures($room)
             .background(Color.paper)
             .navigationTitle("Feed")
         }
@@ -46,6 +41,30 @@ struct FeedView: View {
             model.saved.feed = ids
             model.save()
             Task { await model.measureNow(ids) }
+        }
+    }
+
+    private var isEmpty: Bool { planned.isEmpty && model.feed.isEmpty }
+
+    @ViewBuilder
+    private var words: some View {
+        if model.feed.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("See it before you post it").font(.wall)
+                Text("Pick your last few posts from your photos. Your sets appear above them, cropped the way a profile shows them.").foregroundStyle(.secondary)
+                picker("Choose your posts").buttonStyle(BigButton())
+            }
+            .padding(.horizontal, 20)
+        } else {
+            let palette = Palette.combined(model.feed.compactMap { model.traits[$0]?.palette })
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Your feed's colors").font(.wallSmall)
+                PaletteBar(palette: palette, height: 28)
+                Text(palette.prefix(4).map { Words.name(of: $0.color) }.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
+                Text("Turn on “Fit my feed” when you make a set to stay close to these.").font(.subheadline).foregroundStyle(.secondary)
+                picker("Change your posts").font(.subheadline)
+            }
+            .padding(.horizontal, 20)
         }
     }
 

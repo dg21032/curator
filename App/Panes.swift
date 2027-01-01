@@ -1,0 +1,60 @@
+import SwiftUI
+
+/// How much space a page really has. Layouts go by this and never by the device or its orientation, because an
+/// iPhone Duo changes size as it opens, closes and shares its screen.
+struct Room: Equatable {
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+    /// Where an upright fold crosses the page, even while it's flat.
+    var fold: CGFloat?
+
+    /// Enough for two panes: iPhone Duo's inner display, and most iPhones on their side.
+    var isWide: Bool { width >= 660 }
+    var isShort: Bool { height < 480 }
+    /// The space to keep clear around the fold.
+    static let gap: CGFloat = 32
+
+    /// Where the right half starts: the fold if it's near the middle, or else the middle.
+    var middle: CGFloat {
+        guard let fold, abs(fold - width / 2) < width * 0.15 else { return width / 2 }
+        return fold
+    }
+
+    static func read(_ proxy: GeometryProxy) -> Room {
+        var room = Room(width: proxy.size.width.rounded(), height: proxy.size.height.rounded())
+        if #available(iOS 27.1, *) {
+            let folds = proxy.reservedRegions(kind: .division, options: .includeInactive)
+            room.fold = folds.first { $0.frame.height > $0.frame.width }?.frame.midX.rounded()
+        }
+        return room
+    }
+}
+
+extension View {
+    func measures(_ room: Binding<Room>) -> some View {
+        onGeometryChange(for: Room.self) { Room.read($0) } action: { room.wrappedValue = $0 }
+    }
+}
+
+/// Two panes. From iOS 27.1 the system arranges them around the hinge: side by side like a book, or one above the other
+/// when the phone is propped up, with the photos on top and the controls within reach below.
+struct Panes<Primary: View, Secondary: View>: View {
+    private let primary: Primary
+    private let secondary: Secondary
+
+    init(@ViewBuilder primary: () -> Primary, @ViewBuilder secondary: () -> Secondary) {
+        self.primary = primary()
+        self.secondary = secondary()
+    }
+
+    var body: some View {
+        if #available(iOS 27.1, *) {
+            ArrangementView { primary } secondary: { secondary }.arrangementViewStyle(.split)
+        } else {
+            HStack(spacing: 0) {
+                primary.frame(maxWidth: .infinity, maxHeight: .infinity)
+                secondary.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}

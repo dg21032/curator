@@ -23,6 +23,10 @@ A set grows from one photo. Each addition has to match everything chosen so far 
 | SigLIP 2 base | Apache 2.0 | Yes. Would add search by words |
 | MobileCLIP, MobileCLIP2 | Weights for research only | No |
 
+## iPhone Duo
+
+Built with the iOS 27.2 SDK. Layouts go by the space they get, never by the device. Wide pages split into two panes at the hinge with `ArrangementView` (iOS 27.1), grids keep the fold between columns, no button crosses it, and a page's state outlives folding. `tools/mac_session.sh` photographs every pose.
+
 ## Building
 
 `BUNDLE_ID=com.example.curator TEAM_ID= xcodegen`, then open `Curator.xcodeproj`. `swift test --package-path CuratorCore` runs the engine's tests on a Mac or Linux.

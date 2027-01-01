@@ -97,6 +97,9 @@ final class AppModel {
             traits = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
         read()
+        #if DEBUG
+        await showForPictures()
+        #endif
     }
 
     /// Measures whatever is new, newest first. Stops and starts freely.
@@ -136,6 +139,17 @@ final class AppModel {
             saveTraits()
         }
     }
+
+    #if DEBUG
+    /// Opens a page with sample sets in it, for pictures: -show set, sets or feed.
+    func showForPictures() async {
+        guard let page = UserDefaults.standard.string(forKey: "show") else { return }
+        while !isReady || isReading { try? await Task.sleep(for: .seconds(0.3)) }
+        if saved.sets.isEmpty { for lens in [Lens.color, .edit, .blend, .moment] { _ = await makeSet(lens: lens, count: 7, format: .portrait) } }
+        if page == "feed" { saved.feed = Array(order.prefix(6)); tab = .feed }
+        if page == "set", let first = saved.sets.last { path = [first.id] }
+    }
+    #endif
 
     // MARK: Saving
 
