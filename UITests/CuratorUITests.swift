@@ -131,6 +131,15 @@ final class CuratorUITests: XCTestCase {
         app.buttons["findSet"].tap()
         XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from words")
         shot("14-words-set", after: 3)
+        back()
+        // Nothing about these photos says waterfall except the picture itself. The simulator comes with a few.
+        app.buttons["makeSet"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("waterfall\n")
+        app.buttons["findSet"].tap()
+        need(app.buttons["save"], "a set of waterfalls", timeout: 60)
+        shot("15-waterfalls", after: 3)
     }
 
     /// The free plan stops at 3 sets a week and opens the Pro page.

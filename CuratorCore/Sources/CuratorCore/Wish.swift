@@ -89,6 +89,15 @@ public struct Wish: Sendable, Equatable {
         }
     }
 
+    /// Only the place and the dates, to know which photos are worth looking at first.
+    public var facts: Wish {
+        var w = Wish("")
+        w.places = places
+        w.months = months
+        w.years = years
+        return w
+    }
+
     /// The phrase model decides whenever something has to be in the picture. Colors and light alone are measured better.
     public var needsPhrase: Bool { !phrase.isEmpty && (!subjects.isEmpty || !weather.isEmpty) }
 

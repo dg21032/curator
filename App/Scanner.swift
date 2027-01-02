@@ -149,7 +149,7 @@ final class Scanner {
 
     private func count() {
         looked = order.count(where: { traits[$0] != nil || unreadable.contains($0) })
-        judged = order.count(where: { traits[$0]?.isJudged ?? unreadable.contains($0) })
+        judged = order.count(where: { traits[$0]?.isCurrent ?? unreadable.contains($0) })
     }
 
     private enum Pass: Sendable { case look, judge }
@@ -168,7 +168,7 @@ final class Scanner {
         if unreadable.contains(id) { return false }
         switch pass {
         case .look: return traits[id] == nil || stale.contains(id)
-        case .judge: return traits[id].map { !$0.isJudged } ?? false
+        case .judge: return traits[id].map { !$0.isCurrent } ?? false
         }
     }
 
@@ -207,7 +207,7 @@ final class Scanner {
         /// The next photo that really needs work. Shots seconds apart share one judgment.
         func job() -> Job? {
             while let id = next() {
-                if pass == .judge, let t = traits[id], let near = neighbors[id], let twin = traits[near], twin.isJudged, twin.content != nil, t.isTwin(of: twin) {
+                if pass == .judge, let t = traits[id], let near = neighbors[id], let twin = traits[near], twin.isCurrent, twin.content != nil, t.isTwin(of: twin) {
                     var copy = t
                     copy.copyJudgment(of: twin)
                     traits[id] = copy

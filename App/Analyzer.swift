@@ -37,7 +37,8 @@ enum Analyzer {
         return await on(models) {
             let handler = VNImageRequestHandler(cgImage: image)
             let print = VNGenerateImageFeaturePrintRequest(), beauty = VNCalculateImageAestheticsScoresRequest(), classify = VNClassifyImageRequest()
-            run([print, beauty, classify], handler)
+            let topic = Topic.request()
+            run([print, beauty, classify] + (topic.map { [$0] } ?? []), handler)
             let score = beauty.results?.first
             let isDull = score?.isUtility ?? false
             traits.content = print.results?.first.flatMap(numbers)
@@ -58,10 +59,11 @@ enum Analyzer {
             quality = traits.grade.contrast
             traits.isUtility = false
             #endif
-            // Words in a wish are matched to these, so they're looser than the ones a set is named after.
-            traits.labels = labels(classify, 0.5, 12)
+            traits.labels = labels(classify)
+            traits.topic = Topic.numbers(topic)
             traits.quality = quality
-            traits.level = 1
+            traits.level = max(traits.level ?? 2, 1)
+            traits.reading = PhotoTraits.reading
             return traits
         }
     }
@@ -69,7 +71,8 @@ enum Analyzer {
     /// A photo whose picture is only in iCloud keeps its colors, and isn't tried again.
     private static func unjudged(_ traits: PhotoTraits) -> PhotoTraits {
         var t = traits
-        t.level = 1
+        t.level = max(t.level ?? 2, 1)
+        t.reading = PhotoTraits.reading
         return t
     }
 
@@ -97,8 +100,10 @@ enum Analyzer {
         }
     }
 
-    private static func labels(_ request: VNClassifyImageRequest, _ precision: Float, _ count: Int) -> [String] {
-        (request.results ?? []).filter { $0.hasMinimumPrecision(precision, forRecall: 0.1) }.prefix(count).map(\.identifier)
+    /// Apple's own suggestion for labels that are nearly always right. The opposite question, a precision for a recall of a
+    /// tenth, only passes the surest few photos of each kind, and left most photos without any. See tools/labels_check.swift.
+    private static func labels(_ request: VNClassifyImageRequest) -> [String] {
+        (request.results ?? []).filter { $0.confidence > 0.1 && $0.hasMinimumRecall(0.01, forPrecision: 0.9) }.prefix(14).map(\.identifier)
     }
 
     static func hasFace(_ image: CGImage) async -> Bool {

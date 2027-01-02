@@ -157,7 +157,7 @@ final class AppModel {
                     notFound = "None of your photos say they were taken in \(wish.places.map(\.name).joined(separator: " or ")). \(scanner.spots.count.formatted()) of \(scanner.total.formatted()) have a location."
                     return nil
                 }
-                notFound = (fits == 0 ? "No photos fit" : fits == 1 ? "Only 1 photo fits" : "Only \(fits) photos fit") + " “\(text.trimmingCharacters(in: .whitespaces))”" + (source == nil ? "" : " here") + ". Try fewer or other words."
+                notFound = (fits == 0 ? "No photos fit" : fits == 1 ? "Only 1 photo fits" : "Only \(fits) photos fit") + " “\(text.trimmingCharacters(in: .whitespaces))”" + (source == nil ? "" : " here") + ". " + (wish.needsPhrase && !scanner.isDone ? "Curator has looked closely at \(scanner.judged.formatted()) of \(scanner.total.formatted()) photos so far, so try again in a while." : "Try fewer or other words.")
                 return nil
             }
         }
@@ -190,13 +190,16 @@ final class AppModel {
     /// How well photos fit what was typed.
     private func wishes(_ wish: Wish, among ids: [String]) async -> [String: Float] {
         guard !wish.isEmpty else { return [:] }
-        let meanings = await Task.detached { Meanings.of(wish.subjects) }.value
-        if !wish.subjects.isEmpty {
+        async let words = Task.detached { Meanings.of(wish.subjects) }.value
+        async let read = Task.detached { wish.needsPhrase ? Topic.phrase(wish.phrase) : nil }.value
+        let (meanings, phrase) = await (words, read)
+        if wish.needsPhrase {
             // What's in a photo is only known after the second pass, so the ones from the right time go first.
-            let waiting = ids.filter { id in traits[id].map { !$0.isJudged && wish.score($0, spot: scanner.spots[id], meanings: meanings) ?? 0 > 0 } ?? false }
+            let facts = wish.facts
+            let waiting = ids.filter { id in traits[id].map { !$0.isCurrent && (facts.isEmpty || facts.score($0, spot: scanner.spots[id], meanings: [:]) ?? 0 > 0) } ?? false }
             await scanner.prepare(Array(waiting.prefix(1500)), seconds: 10)
         }
-        return Dictionary(ids.compactMap { id in traits[id].flatMap { wish.score($0, spot: scanner.spots[id], meanings: meanings) }.map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
+        return Dictionary(ids.compactMap { id in traits[id].flatMap { t in wish.score(t, spot: scanner.spots[id], match: phrase.flatMap { Topic.match(t, $0) }, meanings: meanings) }.map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
     func set(_ id: UUID) -> PhotoSet? { saved.sets.first { $0.id == id } }

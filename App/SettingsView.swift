@@ -52,6 +52,7 @@ struct SettingsView: View {
                     Link("Privacy policy", destination: Links.privacy)
                     Link("Terms of use", destination: Links.terms)
                     Link("Place names from GeoNames (CC BY 4.0)", destination: URL(string: "https://www.geonames.org")!)
+                    Link("Photo and word matching by TinyCLIP (MIT)", destination: URL(string: "https://github.com/microsoft/Cream/tree/main/TinyCLIP")!)
                     LabeledContent("Version", value: "\(info("CFBundleShortVersionString")) (\(info("CFBundleVersion")))")
                 }
             }

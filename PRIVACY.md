@@ -9,6 +9,7 @@ January 1, 2027
 - **Places.** Trips and place names are worked out on your iPhone, with a list of towns inside the app. No location is sent anywhere.
 - **Saving.** Curator adds finished copies to an album called Curator in your library when you ask it to. It never changes or deletes your originals.
 - **Songs.** To suggest songs, Curator asks Apple's iTunes Search API for songs by certain artists. The request has an artist's name and your country, and nothing about you or your photos. Apple receives your IP address, as with any request. See [Apple's privacy policy](https://www.apple.com/legal/privacy/).
+- **Describing a set.** What you type is matched to your photos on your iPhone, with a model inside the app. It isn't sent or saved anywhere except as the set's name.
 - **Captions.** Caption ideas are written by the language model built into iOS, on your iPhone.
 - **Purchases.** Apple handles subscriptions. Curator only learns from iOS whether you have Pro.
 - **Free sets.** The number of sets made this week is kept in your iPhone's Keychain.

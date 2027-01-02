@@ -21,6 +21,7 @@ A set grows from one photo. Each addition has to match everything chosen so far 
 | Model | License | Can ship in a paid app |
 |---|---|---|
 | Apple Vision feature print | Part of iOS | Yes, and adds nothing to the download |
+| TinyCLIP 40M/19M | MIT | Yes. Used here to match phrases to photos, about 62 MB |
 | DINOv2 small | Apache 2.0 | Yes. Best next step for image-to-image likeness |
 | SigLIP 2 base | Apache 2.0 | Yes. Would add search by words |
 | MobileCLIP, MobileCLIP2 | Weights for research only | No |
@@ -28,6 +29,10 @@ A set grows from one photo. Each addition has to match everything chosen so far 
 ## iPhone Duo
 
 Built with the iOS 27.2 SDK. Layouts go by the space they get, never by the device. Wide pages split into two panes at the hinge with `ArrangementView` (iOS 27.1), grids keep the fold between columns, no button crosses it, and a page's state outlives folding. `tools/mac_session.sh` photographs every pose.
+
+## Asking in words
+
+"Rainy France" is taken apart. Places are looked up in an atlas inside the app (GeoNames, CC BY 4.0), and dates and times come from the photo. Those have to be right. What's left, "rainy", goes to TinyCLIP, which scores every photo against the phrase, and Apple's labels back it up. Colors and light are measured.
 
 ## Building
 
