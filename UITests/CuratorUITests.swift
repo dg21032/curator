@@ -183,7 +183,7 @@ final class CuratorUITests: XCTestCase {
         tab("Profile")
         shot("9-settings")
         app.buttons["how"].tap()
-        need(app.staticTexts["Try another"], "the instructions")
+        need(app.staticTexts["Tap photos"], "the instructions")
         shot("9-how")
     }
 
@@ -330,10 +330,14 @@ final class CuratorUITests: XCTestCase {
         let one = app.buttons["ready"].firstMatch
         need(one, "a set that's ready", timeout: 60)
         shot("16-ready", after: 4)
-        let names = { self.app.buttons.matching(identifier: "ready").allElementsBoundByIndex.map(\.label) }, before = names()
+        let before = one.label
         app.buttons["others"].tap()
-        for _ in 0..<60 where names() == before || names().isEmpty { if app.alerts.firstMatch.exists { break }; Thread.sleep(forTimeInterval: 0.5) }
+        // The button is gone while it looks.
+        Thread.sleep(forTimeInterval: 2)
+        need(app.buttons["others"], "the end of looking for others", timeout: 60)
+        Thread.sleep(forTimeInterval: 1)
         XCTAssertFalse(app.alerts.firstMatch.exists, "There were no others")
+        XCTAssertNotEqual(one.label, before, "The same set came back")
         shot("16-others", after: 3)
         one.tap()
         XCTAssertTrue(app.buttons["export"].waitForExistence(timeout: 15))

@@ -155,10 +155,10 @@ struct BrowseView: View {
                     if model.saved.knowsHow != true { how }
                     if model.scanner.isScanning { ReadingLine() }
                     describe
-                    vibe
-                    if !model.saved.ready.isEmpty { ready }
                     section("Start from your photos", everything + kinds)
                     section("Trips", trips)
+                    if !model.saved.ready.isEmpty { ready }
+                    vibe
                     if People.isSupported { peopleSection }
                     section("Places", countries)
                     section("Albums", albums)
@@ -419,17 +419,21 @@ struct GalleryView: View {
             LazyVGrid(columns: room.columns(narrow: 3, perSide: 3, spacing: 2, margin: 0), alignment: .leading, spacing: 2) {
                 ForEach(ids ?? [], id: \.self) { id in
                     let at = picks.firstIndex(of: id)
-                    Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: id, side: 300) }.clipped()
-                        .overlay { if at != nil { Rectangle().strokeBorder(Color.ink, lineWidth: 3) } }
-                        .overlay(alignment: .topTrailing) {
-                            if let at { Text("\(at + 1)").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Color.paper).frame(minWidth: 26, minHeight: 26).background(Color.ink, in: .circle).padding(6) }
-                        }
-                        .contentShape(.rect)
-                        .onTapGesture { toggle(id) }
+                    // A button, because a plain tap lost some of several quick ones to the menu below.
+                    Button { toggle(id) } label: {
+                        Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: id, side: 300) }.clipped()
+                            .overlay { if at != nil { Rectangle().strokeBorder(Color.ink, lineWidth: 3) } }
+                            .overlay(alignment: .topTrailing) {
+                                if let at { Text("\(at + 1)").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Color.paper).frame(minWidth: 26, minHeight: 26).background(Color.ink, in: .circle).padding(6) }
+                            }
+                            .contentShape(.rect)
+                    }
+                        .buttonStyle(.plain)
                         .contextMenu {
                             Button(at == nil ? "Choose" : "Don't choose", systemImage: "checkmark.circle") { toggle(id) }
                         } preview: { Photo(id: id, side: 1200).frame(width: 340, height: 440) }
-                        .accessibilityAddTraits(at == nil ? .isButton : [.isButton, .isSelected])
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(at == nil ? [] : .isSelected)
                         .accessibilityIdentifier("pick")
                 }
             }
