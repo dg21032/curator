@@ -73,7 +73,7 @@ struct BoardView: View {
                 Text(String(format: "%02d", number)).readout(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.7))
             }
             .overlay(alignment: .bottom) {
-                if isFixed, set.leader == id, isMarking { Text(set.style.match > 0 ? "Copied" : "Copy this").marking(.black).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 18).background(Kit.signal) }
+                if isFixed, set.leader == id, isMarking { Text(set.style.match > 0 ? "Copied" : "Copy this").marking(.black).lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 18).background(Kit.signal) }
             }
             .overlay { Rectangle().strokeBorder(Kit.signal, lineWidth: isFixed ? (isMarking && set.leader == id ? 2 : 0) : state.selected == id ? 2 : 0) }
             .contentShape(.rect)
