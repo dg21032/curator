@@ -216,7 +216,15 @@ public final class Atlas: Sendable {
     private func place(_ name: String, here: Set<Spot>, isPointed: Bool) -> NamedPlace? {
         var areas: [NamedPlace.Area] = []
         if let all = countryNames[name] { areas.append(.countries(all)) }
-        if Self.ordinary.contains(name), !isPointed { return areas.isEmpty || name.count < 3 ? nil : NamedPlace(name: Self.title(name), areas: areas) }
+        // An ordinary word is a town only for somebody with photos there who wrote "in" before it.
+        if Self.ordinary.contains(name) {
+            guard isPointed, let all = byName[name] else { return nil }
+            for i in all.prefix(12) {
+                let t = towns[Int(i)], area = NamedPlace.Area.circle(latitude: t.latitude, longitude: t.longitude, kilometers: Self.reach(t.people), country: t.country)
+                if here.contains(where: { NamedPlace(name: "", areas: [area]).contains($0) }) { return NamedPlace(name: Self.title(name), areas: [area]) }
+            }
+            return nil
+        }
         if let area = Self.areas[name] { return NamedPlace(name: Self.title(name), areas: [.circle(latitude: area.0, longitude: area.1, kilometers: area.2, country: spot(latitude: Double(area.0), longitude: Double(area.1))?.country)]) }
         // A country beats towns named after it, apart from ones that are also a region, like Georgia.
         for r in regionNames[name] ?? [] where name.count > 3 { areas.append(.region(r)) }
@@ -278,7 +286,7 @@ public final class Atlas: Sendable {
         "nice", "bath", "reading", "orange", "mobile", "split", "cork", "bar", "van", "man", "male", "best", "most", "sale", "same", "side", "of", "as", "us", "la", "my", "me", "lake", "sea", "beach", "bridge", "moss", "sand", "rose", "gold", "golden", "silver", "sunset", "summer", "spring", "winter", "fall", "march", "may", "august", "april", "june",
         "green", "blue", "white", "black", "red", "brown", "gray", "grey", "pink", "purple", "yellow", "light", "dark", "warm", "cool", "cold", "soft", "bright", "street", "city", "coast", "forest", "mountain", "mountains", "hill", "hills", "valley", "river", "park", "garden", "home", "house", "church", "castle", "tower", "village", "market", "friends", "family", "party",
         "dog", "dogs", "cat", "cats", "food", "coffee", "water", "sky", "sun", "moon", "star", "stars", "rain", "rainy", "snow", "storm", "fog", "clouds", "film", "vintage", "moody", "portrait", "girl", "boy", "wedding", "flowers", "trees", "tree", "old", "new", "north", "south", "east", "west", "day", "night", "nights", "morning", "evening", "and", "the", "in", "at", "to", "from", "with", "on", "or", "a", "an", "i", "it", "is", "are",
-        "architecture", "buildings", "building", "boats", "boat", "cars", "car", "train", "trains", "people", "walk", "trip", "travel", "holiday", "vacation", "last", "this", "year", "hour", "hot", "wet", "sunny", "cloudy", "foggy", "snowy", "art", "music", "fashion", "pool", "island", "desert", "field", "farm", "sunrise", "dawn", "dusk", "over", "under", "near", "by", "vibe", "vibes", "look", "tones", "tone", "set", "photo", "photos",
+        "architecture", "buildings", "building", "boats", "boat", "cars", "car", "train", "trains", "people", "walk", "trip", "travel", "holiday", "vacation", "last", "this", "year", "hour", "hot", "good", "great", "pretty", "beautiful", "cozy", "calm", "fun", "epic", "wild", "urban", "nature", "outdoors", "minimal", "bold", "cafe", "bars", "kids", "baby", "horse", "horses", "bird", "birds", "pizza", "wine", "beer", "wet", "sunny", "cloudy", "foggy", "snowy", "art", "music", "fashion", "pool", "island", "desert", "field", "farm", "sunrise", "dawn", "dusk", "over", "under", "near", "by", "vibe", "vibes", "look", "tones", "tone", "set", "photo", "photos",
     ]
 }
 
