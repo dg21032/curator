@@ -397,12 +397,12 @@ final class AppModel {
     }
 
     /// Kept for swaps, which ask the same question again after every change.
-    @ObservationIgnored private var kept: (text: String, judged: Int, total: Int, scores: [String: Float])?
+    @ObservationIgnored private var keptWish: (text: String, judged: Int, total: Int, scores: [String: Float])?
 
     private func scores(for text: String, _ wish: Wish) async -> [String: Float] {
-        if let kept, kept.text == text, kept.total == scanner.total, scanner.judged == kept.judged || (!scanner.isDone && scanner.judged - kept.judged < max(200, kept.judged / 10)) { return kept.scores }
+        if let keptWish, keptWish.text == text, keptWish.total == scanner.total, scanner.judged == keptWish.judged || (!scanner.isDone && scanner.judged - keptWish.judged < max(200, keptWish.judged / 10)) { return keptWish.scores }
         let found = await wishes(wish, among: scanner.order, waits: false).scores
-        kept = (text, scanner.judged, scanner.total, found)
+        keptWish = (text, scanner.judged, scanner.total, found)
         return found
     }
 

@@ -423,7 +423,9 @@ final class CoreTests: XCTestCase {
     }
 
     func testPhotosByTown() {
-        let all = (0..<8).map { (id: "ny\($0)", latitude: 40.72 + Double($0) / 100, longitude: -74.0) } + (0..<6).map { (id: "li\($0)", latitude: 38.72, longitude: -9.14) } + [(id: "one", latitude: 48.85, longitude: 2.35)]
+        var all: [(id: String, latitude: Double, longitude: Double)] = [(id: "one", latitude: 48.85, longitude: 2.35)]
+        for i in 0..<8 { all.append((id: "ny\(i)", latitude: 40.72 + Double(i) / 100, longitude: -74.0)) }
+        for i in 0..<6 { all.append((id: "li\(i)", latitude: 38.72, longitude: -9.14)) }
         let towns = Atlas.shared.towns(Atlas.shared.spots(all), order: all.map(\.id))
         XCTAssertEqual(towns.map(\.name), ["New York City", "Lisbon"])
         XCTAssertEqual(Set(towns[0].ids).count, 8)
