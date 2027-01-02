@@ -88,8 +88,15 @@ public struct Wish: Sendable, Equatable {
 
     /// What was understood, to show before a set is made.
     public var summary: [String] {
-        subjects + weather.map(\.rawValue) + colors + light.map { $0 == .mono ? "black and white" : $0 == .contrast ? "high contrast" : $0.rawValue }
-            + [timeName, monthName].compactMap { $0 } + years.sorted().map(String.init) + places.map { "in \($0.name)" }
+        var all: [String] = subjects
+        all += weather.map { $0.rawValue }
+        all += colors
+        for l in light { all.append(l == .mono ? "black and white" : l == .contrast ? "high contrast" : l.rawValue) }
+        if let timeName { all.append(timeName) }
+        if let monthName { all.append(monthName) }
+        all += years.sorted().map { String($0) }
+        all += places.map { "in " + $0.name }
+        return all
     }
 
     /// 0 to 1, or nil when nothing was asked for. `meanings` says how well each of Vision's labels fits each subject word.

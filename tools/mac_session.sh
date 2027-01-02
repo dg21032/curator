@@ -105,6 +105,15 @@ while :; do
     note "BUILD OK"; grep "warning:" build.log | grep -v appintents | sort -u | head -20 >> "$out/result.txt"; publish "Built ${sha::7}"
     # Only when asked, because it's only for choosing words and limits.
     echo "$message" | grep -qF "[words]" && swiftc -O tools/words_check.swift -o "$RUNNER_TEMP/words" 2>> "$out/words.txt" && limit 200 "$RUNNER_TEMP/words" >> "$out/words.txt" 2>&1
+    # Apple's labels on ordinary photos. They're downloaded for this check only, and never kept in the repository.
+    if echo "$message" | grep -qF "[labels]"; then
+      mkdir -p "$RUNNER_TEMP/known"
+      for n in n02099601_golden_retriever n02094433_Yorkshire_terrier n02110185_Siberian_husky n02123045_tabby n02124075_Egyptian_cat n09428293_seashore n09332890_lakeside n09193705_alp n04507155_umbrella n07920052_espresso n07873807_pizza n03028079_church n02980441_castle n04146614_school_bus n04285008_sports_car n11939491_daisy n02834397_bib n04356056_sunglasses n03445777_golf_ball n02504458_African_elephant n04591157_Windsor_tie n03877472_pajama; do
+        [ -f "$RUNNER_TEMP/known/$n.jpg" ] || curl -sfL -m 30 "https://raw.githubusercontent.com/EliSchwartz/imagenet-sample-images/master/$n.JPEG" -o "$RUNNER_TEMP/known/$n.jpg"
+      done
+      curl -sfL -m 30 https://github.com/pytorch/hub/raw/master/images/dog.jpg -o "$RUNNER_TEMP/known/x_dog.jpg"; curl -sfL -m 30 https://github.com/ultralytics/yolov5/raw/master/data/images/bus.jpg -o "$RUNNER_TEMP/known/x_street_people.jpg"
+      swiftc -O tools/labels_check.swift -o "$RUNNER_TEMP/labels" 2>> "$out/labels.txt" && limit 300 "$RUNNER_TEMP/labels" "$RUNNER_TEMP"/known/*.jpg "$RUNNER_TEMP"/real/IMG* >> "$out/labels.txt" 2>&1
+    fi
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
       vision
