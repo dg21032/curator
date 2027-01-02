@@ -210,8 +210,9 @@ final class CuratorUITests: XCTestCase {
         shot("11-album-picks")
         app.buttons["onlyThese"].tap()
         need(app.buttons["export"], "a set of just those", timeout: 30)
-        let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-'"))
-        XCTAssertEqual(tiles.count, 3)
+        // The label says how many there are. Counting tiles counts some twice.
+        need(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-' AND label BEGINSWITH 'Photo 3 of 3'")).firstMatch, "three photos, and only those")
+        shot("12-only-these")
         back()
         tab("Browse")
         // One tap is enough, too.
