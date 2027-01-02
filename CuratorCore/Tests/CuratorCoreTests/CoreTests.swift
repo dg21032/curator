@@ -332,6 +332,85 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(set("blue in 1999"))
     }
 
+    // MARK: Places
+
+    func at(_ latitude: Double, _ longitude: Double) -> Spot { Atlas.shared.spot(latitude: latitude, longitude: longitude)! }
+
+    func testPlacesAreNamedWithoutTheInternet() {
+        let atlas = Atlas.shared
+        XCTAssertTrue(atlas.isLoaded)
+        for (latitude, longitude, country) in [(48.8584, 2.2945, "France"), (41.8902, 12.4922, "Italy"), (40.758, -73.9855, "USA"), (51.5007, -0.1246, "UK"), (35.6586, 139.7454, "Japan"), (-33.8568, 151.2153, "Australia"), (38.7139, -9.1394, "Portugal"), (64.1466, -21.9426, "Iceland"),
+                                              (43.7384, 7.4246, "Monaco"), (47.5596, 7.5886, "Switzerland"), (48.5734, 7.7521, "France"), (36.3932, 25.4615, "Greece")] {
+            XCTAssertEqual(atlas.country(at(latitude, longitude)), country)
+        }
+        XCTAssertEqual(atlas.town(at(48.8584, 2.2945)), "Paris")
+        XCTAssertNil(atlas.spot(latitude: -40, longitude: -130)) // the middle of the Pacific
+        XCTAssertNil(atlas.spot(latitude: .nan, longitude: 0))
+        XCTAssertEqual(atlas.name(for: (0..<20).map { at(48.85 + Double($0) * 0.002, 2.3) }), "Paris")
+        XCTAssertEqual(atlas.name(for: [at(48.85, 2.3), at(43.3, 5.4), at(45.76, 4.84), at(47.2, -1.55)]), "France")
+    }
+
+    func testPlacesInWishes() {
+        let paris = at(48.8584, 2.2945), lyon = at(45.76, 4.84), rome = at(41.89, 12.49), nyc = at(40.758, -73.98), florence = at(43.77, 11.25), nice = at(43.70, 7.26)
+        func inside(_ text: String, _ spot: Spot, here: Set<Spot> = []) -> Bool {
+            let w = Wish(text, here: here, calendar: newYork)
+            return !w.places.isEmpty && w.places.contains { $0.contains(spot) }
+        }
+        XCTAssertEqual(wish("rainy europe").summary, ["rainy", "in Europe"])
+        XCTAssertEqual(wish("rainy france").summary, ["rainy", "in France"])
+        for spot in [paris, lyon, rome] { XCTAssertTrue(inside("rainy europe", spot)) }
+        XCTAssertFalse(inside("rainy europe", nyc))
+        XCTAssertTrue(inside("rainy France", lyon)); XCTAssertFalse(inside("rainy France", rome))
+        XCTAssertTrue(inside("moody Paris", paris)); XCTAssertFalse(inside("moody Paris", lyon))
+        XCTAssertFalse(inside("Paris, France at night", lyon)); XCTAssertTrue(inside("Paris, France at night", paris))
+        XCTAssertTrue(inside("france and italy", rome)); XCTAssertTrue(inside("france and italy", lyon))
+        XCTAssertTrue(inside("tuscany in spring", florence)); XCTAssertFalse(inside("tuscany in spring", rome))
+        XCTAssertTrue(inside("firenze", florence)); XCTAssertTrue(inside("nyc street", nyc)); XCTAssertTrue(inside("New York", nyc))
+        XCTAssertTrue(inside("italian food", rome)); XCTAssertEqual(wish("italian food").subjects, ["food"])
+        // Ordinary words are only towns when they're meant to be.
+        XCTAssertTrue(Wish("nice photos", here: [nice], calendar: newYork).isEmpty)
+        XCTAssertTrue(inside("photos in Nice", nice, here: [nice]))
+        for text in ["moody beach at sunset", "black and white architecture", "golden hour", "dog in the snow", "terracotta and sage tones, film look", "warm coffee morning", "dark blue nights", "portraits of friends", "green film look, last summer"] { XCTAssertEqual(wish(text).places, [], text) }
+        XCTAssertEqual(wish("snowy day").weather, [.snowy])
+    }
+
+    func testRainInFrancePicksGrayPhotosInFrance() {
+        let gray = (0..<400).map { Lab(l: 0.3 + Float($0) / 1000, a: -0.005, b: -0.02) }
+        var all: [PhotoTraits] = [], spots: [String: Spot] = [:]
+        for i in 0..<8 {
+            for (name, colors, spot) in [("rainFR", gray, at(48.85, 2.3)), ("sunFR", pixels(0.98, 0.7, 0.3), at(43.3, 5.4)), ("rainUS", gray, at(40.7, -74)), ("sunUS", pixels(0.98, 0.7, 0.3), at(40.7, -74))] {
+                all.append(photo("\(name)\(i)", colors, day: Double(i * 5), content: subject(i * 10 + name.count)))
+                spots["\(name)\(i)"] = spot
+            }
+        }
+        let w = wish("rainy france")
+        XCTAssertTrue(w.isLoose)
+        let scores = Dictionary(uniqueKeysWithValues: all.map { ($0.id, w.score($0, spot: spots[$0.id], meanings: [:], calendar: newYork) ?? 0) })
+        var request = SetRequest(lens: .blend, count: 6, wished: scores)
+        request.isLoose = true
+        let set = SetBuilder(photos: all).build(request)
+        XCTAssertTrue(set!.ids.allSatisfy { $0.hasPrefix("rainFR") }, "\(set!.ids)")
+        // An umbrella beats gray light.
+        all[0].labels = ["umbrella"]
+        XCTAssertGreaterThan(w.score(all[0], spot: spots["rainFR0"], meanings: [:])!, scores["rainFR0"]!)
+        // A place alone is enough.
+        XCTAssertEqual(wish("france").score(all[1], spot: spots["sunFR0"], meanings: [:]), 1)
+        XCTAssertEqual(wish("france").score(all[1], spot: nil, meanings: [:]), 0)
+    }
+
+    func testCameraPhotosGetThePlaceOfThePhone() {
+        let t = Date(timeIntervalSince1970: 1_750_000_000), paris = at(48.85, 2.3), rome = at(41.89, 12.49)
+        let found = Atlas.fill([("phone1", t, paris), ("camera1", t + 3600, nil), ("camera2", t + 86400 * 2 - 1800, nil), ("phone2", t + 86400 * 2, rome), ("lost", t + 86400, nil)])
+        XCTAssertEqual(found, ["camera1": paris, "camera2": rome])
+    }
+
+    func testPlacesAreQuick() {
+        let start = Date()
+        for i in 0..<3000 { _ = Atlas.shared.spot(latitude: 35 + Double(i % 200) / 10, longitude: Double(i % 300) / 10) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 25) // not optimized here
+        print("PLACES 3000 in", Date().timeIntervalSince(start))
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

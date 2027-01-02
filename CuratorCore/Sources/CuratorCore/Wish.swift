@@ -5,6 +5,22 @@ import Foundation
 public struct Wish: Sendable, Equatable {
     public enum Light: String, Sendable, CaseIterable { case dark, bright, moody, soft, vivid, muted, faded, contrast, warm, cool, mono }
 
+    /// Apple has no label for rain, so weather is what usually shows with it, or else how the light looks.
+    public enum Weather: String, Sendable, CaseIterable {
+        case rainy, stormy, cloudy, foggy, snowy, sunny
+
+        var labels: Set<String> {
+            switch self {
+            case .rainy: ["umbrella", "storm", "thunderstorm", "poncho"]
+            case .stormy: ["storm", "thunderstorm", "lightning"]
+            case .cloudy: ["cloudy", "storm", "haze"]
+            case .foggy: ["haze"]
+            case .snowy: ["snow", "blizzard", "snowman", "ice", "glacier", "skiing", "snowshoe"]
+            case .sunny: ["blue_sky", "sun", "sunbathing"]
+            }
+        }
+    }
+
     public private(set) var colors: [String] = []
     public private(set) var light: [Light] = []
     /// Hours of the day, 0 to 23.
@@ -14,13 +30,21 @@ public struct Wish: Sendable, Equatable {
     public private(set) var monthName: String?
     public private(set) var years: Set<Int> = []
     public private(set) var wantsPeople = false
+    public private(set) var places: [NamedPlace] = []
+    public private(set) var weather: [Weather] = []
     /// Words about what's in the photo.
     public private(set) var subjects: [String] = []
 
-    public var isEmpty: Bool { colors.isEmpty && light.isEmpty && hours.isEmpty && months.isEmpty && years.isEmpty && subjects.isEmpty && !wantsPeople }
+    public var isEmpty: Bool { colors.isEmpty && light.isEmpty && hours.isEmpty && months.isEmpty && years.isEmpty && subjects.isEmpty && !wantsPeople && places.isEmpty && weather.isEmpty }
+    /// Asks for a time or a place and nothing that has to be in the picture, so the closest photos there are will do.
+    public var isLoose: Bool { subjects.isEmpty && (!places.isEmpty || !years.isEmpty || !months.isEmpty) }
 
-    public init(_ text: String, now: Date = Date(), calendar: Calendar = .current) {
-        var words = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
+    /// `here` is where the person's photos were taken. It helps tell places from ordinary words.
+    public init(_ text: String, here: Set<Spot> = [], now: Date = Date(), calendar: Calendar = .current) {
+        let typed = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
+        let (found, left) = Atlas.shared.places(in: typed, here: here)
+        places = found
+        var words = left
         let all = " " + words.joined(separator: " ") + " "
         func take(_ phrase: String) -> Bool {
             guard all.contains(" \(phrase) ") else { return false }
@@ -53,7 +77,8 @@ public struct Wish: Sendable, Equatable {
             monthName = month.capitalized
         }
         for word in words {
-            if let n = Int(word), (1990...year + 1).contains(n) { years.insert(n) }
+            if let w = Self.weathers[word] { if !weather.contains(w) { weather.append(w) } }
+            else if let n = Int(word), (1990...year + 1).contains(n) { years.insert(n) }
             else if let l = Self.lights[word] { if !light.contains(l) { light.append(l) } }
             else if let color = Self.colors[word] { if !colors.contains(color) { colors.append(color) } }
             else if Self.people.contains(word) { wantsPeople = true; subjects.append(word) }
@@ -63,28 +88,33 @@ public struct Wish: Sendable, Equatable {
 
     /// What was understood, to show before a set is made.
     public var summary: [String] {
-        subjects + colors + light.map { $0 == .mono ? "black and white" : $0 == .contrast ? "high contrast" : $0.rawValue }
-            + [timeName, monthName].compactMap { $0 } + years.sorted().map(String.init)
+        subjects + weather.map(\.rawValue) + colors + light.map { $0 == .mono ? "black and white" : $0 == .contrast ? "high contrast" : $0.rawValue }
+            + [timeName, monthName].compactMap { $0 } + years.sorted().map(String.init) + places.map { "in \($0.name)" }
     }
 
     /// 0 to 1, or nil when nothing was asked for. `meanings` says how well each of Vision's labels fits each subject word.
-    public func score(_ photo: PhotoTraits, meanings: [String: [String: Float]], calendar: Calendar = .current) -> Float? {
+    public func score(_ photo: PhotoTraits, spot: Spot? = nil, meanings: [String: [String: Float]], calendar: Calendar = .current) -> Float? {
         guard !isEmpty else { return nil }
         var total: Float = 0, weight: Float = 0
         func add(_ value: Float, _ w: Float) { total += min(max(value, 0), 1) * w; weight += w }
-        // Dates are facts, so a photo from another time doesn't fit at all.
+        // Places and dates are facts, so a photo from another time doesn't fit at all.
+        if !places.isEmpty {
+            guard let spot, places.contains(where: { $0.contains(spot) }) else { return 0 }
+        }
         if !months.isEmpty || !years.isEmpty {
             guard let date = photo.date else { return 0 }
             let parts = calendar.dateComponents([.year, .month], from: date)
             if !months.isEmpty, !months.contains(parts.month ?? 0) { return 0 }
             if !years.isEmpty, !years.contains(parts.year ?? 0) { return 0 }
-            add(1, 0.5)
         }
         if !hours.isEmpty {
             guard let date = photo.date else { return 0 }
             add(hours.contains(calendar.component(.hour, from: date)) ? 1 : 0, 0.7)
         }
         for l in light { add(Self.fit(l, photo.grade), 1) }
+        for w in weather {
+            add(photo.labels.contains(where: w.labels.contains) ? 1 : Self.fit(w, photo.grade) * 0.7, 1.3)
+        }
         for name in colors { add(Self.fit(name, photo.palette), 1) }
         // What's in the photo matters most.
         for word in subjects {
@@ -93,7 +123,19 @@ public struct Wish: Sendable, Equatable {
             if Self.people.contains(word), photo.faces > 0 { best = 1 }
             add(best, 1.6)
         }
-        return weight > 0 ? total / weight : nil
+        return weight > 0 ? total / weight : 1 // only a place or a time was asked for
+    }
+
+    private static func fit(_ weather: Weather, _ g: Grade) -> Float {
+        if g.isBlackAndWhite { return 0.3 }
+        let gray = (fit(.muted, g) + fit(.cool, g) + min(max((0.85 - g.white) / 0.25, 0), 1)) / 3
+        switch weather {
+        case .rainy, .stormy: return gray
+        case .cloudy: return (gray + fit(.soft, g)) / 2
+        case .foggy: return (fit(.soft, g) + fit(.faded, g) + fit(.muted, g)) / 3
+        case .snowy: return fit(.bright, g) * fit(.muted, g)
+        case .sunny: return (fit(.bright, g) + fit(.warm, g) + fit(.vivid, g)) / 3
+        }
     }
 
     private static func fit(_ light: Light, _ g: Grade) -> Float {
@@ -146,9 +188,13 @@ public struct Wish: Sendable, Equatable {
         "yellow": "yellow", "gold": "yellow", "green": "green", "olive": "green", "sage": "green", "teal": "teal", "turquoise": "teal", "cyan": "teal", "blue": "blue", "navy": "blue", "purple": "purple", "violet": "purple", "lilac": "purple", "lavender": "purple",
     ]
     private static let lights: [String: Light] = [
-        "dark": .dark, "dim": .dark, "shadowy": .dark, "bright": .bright, "light": .bright, "airy": .bright, "sunny": .bright, "moody": .moody, "gloomy": .moody, "dramatic": .contrast, "soft": .soft, "dreamy": .soft, "gentle": .soft, "calm": .soft,
+        "dark": .dark, "dim": .dark, "shadowy": .dark, "bright": .bright, "light": .bright, "airy": .bright, "moody": .moody, "gloomy": .moody, "dramatic": .contrast, "soft": .soft, "dreamy": .soft, "gentle": .soft, "calm": .soft,
         "vivid": .vivid, "colorful": .vivid, "colourful": .vivid, "vibrant": .vivid, "bold": .vivid, "muted": .muted, "minimal": .muted, "subtle": .muted, "faded": .faded, "film": .faded, "vintage": .faded, "retro": .faded,
         "contrast": .contrast, "contrasty": .contrast, "punchy": .contrast, "warm": .warm, "golden": .warm, "cozy": .warm, "cool": .cool, "cold": .cool, "icy": .cool, "mono": .mono, "bw": .mono,
+    ]
+    private static let weathers: [String: Weather] = [
+        "rain": .rainy, "rainy": .rainy, "raining": .rainy, "rainfall": .rainy, "wet": .rainy, "drizzle": .rainy, "drizzly": .rainy, "storm": .stormy, "stormy": .stormy, "thunder": .stormy, "cloudy": .cloudy, "overcast": .cloudy, "clouds": .cloudy,
+        "fog": .foggy, "foggy": .foggy, "mist": .foggy, "misty": .foggy, "hazy": .foggy, "snow": .snowy, "snowy": .snowy, "sunny": .sunny, "sunshine": .sunny,
     ]
     private static let times: [(String, String, Set<Int>)] = [
         ("golden hour", "golden hour", [6, 7, 17, 18, 19, 20]), ("sunrise", "sunrise", [5, 6, 7]), ("dawn", "dawn", [4, 5, 6, 7]), ("sunset", "sunset", [17, 18, 19, 20, 21]), ("dusk", "dusk", [18, 19, 20, 21]),
@@ -160,6 +206,6 @@ public struct Wish: Sendable, Equatable {
     private static let filler: Set<String> = [
         "the", "and", "with", "from", "for", "that", "this", "some", "photo", "photos", "picture", "pictures", "pics", "shots", "shot", "images", "image", "set", "vibe", "vibes", "vibey", "feel", "feeling", "look", "looks", "looking", "aesthetic", "mood",
         "style", "tone", "tones", "toned", "color", "colors", "colour", "colours", "like", "want", "give", "make", "post", "carousel", "instagram", "where", "when", "are", "have", "has", "very", "really", "kind", "type", "lots", "all", "only", "just", "not", "nice", "good", "best", "cool-looking",
-        "last", "hour", "time", "taken", "please", "something", "mostly", "high", "low", "but", "into", "over", "about", "around", "near", "one", "two", "any", "more",
+        "last", "hour", "time", "taken", "please", "something", "mostly", "high", "low", "but", "into", "over", "about", "around", "near", "one", "two", "any", "more", "in", "at", "on", "to", "day", "days", "trip", "trips", "travel", "vacation", "holiday", "weather", "while", "during",
     ]
 }

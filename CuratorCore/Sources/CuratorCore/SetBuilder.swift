@@ -30,6 +30,7 @@ public struct SetRequest: Sendable {
     public var feed: [PhotoTraits]
     /// How well each photo fits what was asked for in words, 0 to 1. Empty when nothing was.
     public var wished: [String: Float]
+    public var isLoose = false
     public var roll: UInt64
 
     public init(lens: Lens, count: Int, seed: String? = nil, excluded: Set<String> = [], earlier: [Set<String>] = [], feed: [PhotoTraits] = [], wished: [String: Float] = [:], roll: UInt64 = 1) {
@@ -103,7 +104,7 @@ public struct SetBuilder: Sendable {
         // Without the models there's no telling what a photo shows.
         if request.lens == .subject { pool.removeAll { $0.content == nil && $0.labels.isEmpty } }
         if !request.wished.isEmpty {
-            pool = Self.fitting(pool, request.wished)
+            pool = Self.fitting(pool, request.wished, isLoose: request.isLoose)
         }
         if let seed = request.seed {
             // A photo chosen by hand is always allowed.
@@ -164,9 +165,10 @@ public struct SetBuilder: Sendable {
     }
 
     /// Photos that fit what was asked for: at least a fair match, and close to the best one there is.
-    public static func fitting(_ photos: [PhotoTraits], _ wished: [String: Float]) -> [PhotoTraits] {
+    /// `isLoose` takes the closest ones there are, for rain in a place where nobody photographed an umbrella.
+    public static func fitting(_ photos: [PhotoTraits], _ wished: [String: Float], isLoose: Bool = false) -> [PhotoTraits] {
         let best = photos.compactMap { wished[$0.id] }.max() ?? 0
-        let floor = max(0.45, best * 0.75)
+        let floor = max(isLoose ? 0.15 : 0.45, best * 0.75)
         return photos.filter { (wished[$0.id] ?? 0) >= floor }
     }
 
