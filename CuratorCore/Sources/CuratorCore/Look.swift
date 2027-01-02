@@ -40,7 +40,7 @@ public struct Styling: Equatable, Sendable {
         let room = min(max(4 * c.l * (1 - c.l), 0), 1)
         if look.contrast != 0 {
             let middle: Float = 0.55
-            c.l += (c.l - middle) * look.contrast * 0.55 * room
+            c.l += (c.l - middle) * look.contrast * 0.4 * room // more would turn the darkest tones around
         }
         if look.fade > 0 {
             let dark = 1 - c.l

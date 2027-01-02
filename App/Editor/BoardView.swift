@@ -1,0 +1,204 @@
+import CuratorCore
+import SwiftUI
+
+/// Every photo in the set at once. Touch one and move it: nothing to hold first, and the rest make room as it goes. It all
+/// fits without scrolling, so a drag is never mistaken for a scroll.
+struct BoardView: View {
+    let set: PhotoSet
+    let state: EditorState
+    let edit: ((inout PhotoSet) -> Void) -> Void
+    /// Where the board is, so the spares can tell where a photo is dropped.
+    @Binding var frame: CGRect
+    private let gap: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { space in
+            let order = state.shown(set.photos)
+            // While a spare is over the board there's one more to fit.
+            let fit = Board.fit(max(order.count, 1), width: space.size.width, height: space.size.height, aspect: set.format.aspect ?? 0.8, gap: gap)
+            let rows = CGFloat((order.count + fit.columns - 1) / fit.columns), wide = CGFloat(fit.width), tall = CGFloat(fit.height)
+            let left = (space.size.width - wide * CGFloat(fit.columns) - gap * CGFloat(fit.columns - 1)) / 2
+            let top = max(0, (space.size.height - tall * rows - gap * (rows - 1)) / 2)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(set.photos, id: \.self) { id in
+                    let slot = order.firstIndex(of: id)
+                    let isHeld = state.drag?.id == id
+                    tile(id, number: (slot ?? 0) + 1)
+                        .frame(width: wide, height: tall)
+                        .opacity(isHeld ? 0.001 : 1) // the one under the finger is drawn above everything
+                        .offset(x: left + CGFloat((slot ?? 0) % fit.columns) * (wide + gap), y: top + CGFloat((slot ?? 0) / fit.columns) * (tall + gap))
+                        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("editor")).onChanged { drag in
+                            if state.drag == nil {
+                                let origin = CGPoint(x: frame.minX + left + CGFloat((slot ?? 0) % fit.columns) * (wide + gap) + wide / 2, y: frame.minY + top + CGFloat((slot ?? 0) / fit.columns) * (tall + gap) + tall / 2)
+                                state.drag = .init(id: id, isSpare: false, location: drag.location, grip: CGSize(width: origin.x - drag.startLocation.x, height: origin.y - drag.startLocation.y), size: CGSize(width: wide, height: tall), slot: slot)
+                                state.selected = id
+                            }
+                            guard state.drag?.id == id else { return }
+                            state.drag?.location = drag.location
+                            let now = target(drag.location, left: left, top: top, fit: fit)
+                            if now != state.drag?.slot { withAnimation(.snappy(duration: 0.22)) { state.drag?.slot = now } }
+                        }.onEnded { _ in drop() })
+                        .onTapGesture { state.selected = state.selected == id ? nil : id }
+                        .accessibilityAction(named: "Move earlier") { move(id, by: -1) }
+                        .accessibilityAction(named: "Move later") { move(id, by: 1) }
+                        .accessibilityAction(named: "Take out") { takeOut(id) }
+                }
+                if state.drag?.isSpare == true, let slot = state.drag?.slot {
+                    Rectangle().strokeBorder(Kit.signal, style: StrokeStyle(lineWidth: 2, dash: [6, 4])).frame(width: wide, height: tall)
+                        .offset(x: left + CGFloat(slot % fit.columns) * (wide + gap), y: top + CGFloat(slot / fit.columns) * (tall + gap))
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("editor")) } action: { frame = $0 }
+        }
+        .sensoryFeedback(.selection, trigger: state.drag?.slot)
+        .sensoryFeedback(.impact(weight: .light), trigger: state.drag == nil)
+    }
+
+    private func tile(_ id: String, number: Int) -> some View {
+        Photo(id: id, format: set.format, side: 420, styling: nil, framing: set.frames?[id], set: set)
+            .overlay(alignment: .topLeading) {
+                Text(String(format: "%02d", number)).readout(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.7))
+            }
+            .overlay { Rectangle().strokeBorder(Kit.signal, lineWidth: state.selected == id ? 2 : 0) }
+            .contentShape(.rect)
+            .accessibilityLabel("Photo \(number) of \(set.photos.count)")
+            .accessibilityAddTraits(state.selected == id ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier("tile-" + id.prefix(8))
+    }
+
+    private func target(_ at: CGPoint, left: CGFloat, top: CGFloat, fit: (columns: Int, width: Double, height: Double)) -> Int? {
+        // Anywhere past the edge of the board, on the side where the spares are, takes it out.
+        guard frame.insetBy(dx: -24, dy: -24).contains(at) else { return nil }
+        return Board.slot(x: at.x - frame.minX - left, y: at.y - frame.minY - top, count: set.photos.count, columns: fit.columns, width: fit.width, height: fit.height, gap: gap)
+    }
+
+    private func drop() {
+        guard let drag = state.drag else { return }
+        withAnimation(.snappy(duration: 0.25)) {
+            let order = state.shown(set.photos)
+            state.drag = nil
+            if order != set.photos, order.count >= SetBuilder.smallest { edit { $0.photos = order } }
+            if !order.contains(drag.id) { state.selected = nil }
+        }
+    }
+
+    private func move(_ id: String, by step: Int) {
+        guard let i = set.photos.firstIndex(of: id), set.photos.indices.contains(i + step) else { return }
+        withAnimation(.snappy) { edit { $0.photos = Board.moved($0.photos, id, to: i + step) } }
+    }
+
+    private func takeOut(_ id: String) {
+        guard set.photos.count > SetBuilder.smallest else { return }
+        withAnimation(.snappy) { edit { $0.photos.removeAll { $0 == id } } }
+    }
+}
+
+/// The next best photos. Drag one onto the board to add it, or tap it to trade places with the selected photo. Photos dropped
+/// here leave the set.
+struct SparesView: View {
+    let set: PhotoSet
+    let state: EditorState
+    let edit: ((inout PhotoSet) -> Void) -> Void
+    let board: CGRect
+    /// How many fit in a row, and how many rows.
+    var columns = 5
+    var rows = 1
+
+    private var isLeaving: Bool { state.drag.map { !$0.isSpare && $0.slot == nil } ?? false }
+    private var canLeave: Bool { set.photos.count > SetBuilder.smallest }
+    private var size: Int { columns * rows }
+    private var free: [String] { state.spares.filter { !set.photos.contains($0) } }
+    private var shown: [String] {
+        guard !free.isEmpty else { return [] }
+        let pages = (free.count + size - 1) / size, page = state.page % pages
+        return Array(free[(page * size)..<min(free.count, (page + 1) * size)])
+    }
+    private var hint: String {
+        if isLeaving { return canLeave ? "Let go to take it out" : "A set needs \(SetBuilder.smallest) photos" }
+        if free.isEmpty { return state.isLooking ? "Looking for more" : "Nothing else fits" }
+        if let selected = state.selected, let i = set.photos.firstIndex(of: selected) { return "Tap to swap with \(String(format: "%02d", i + 1))" }
+        return set.photos.count < 20 ? "Drag up to add" : "20 photos is the most"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Also fits").marking(Kit.bone)
+                Text(hint).marking(isLeaving ? Kit.alert : Kit.steel).accessibilityIdentifier("hint")
+                Spacer()
+                if free.count > size { Button { withAnimation(.snappy) { state.page += 1 } } label: { Text("More").marking(Kit.bone).frame(minWidth: 44, minHeight: 30, alignment: .trailing).contentShape(.rect) } }
+            }
+            .frame(minHeight: 30)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+                ForEach(shown, id: \.self) { id in
+                    Color.clear.aspectRatio(0.8, contentMode: .fit)
+                        .overlay { Photo(id: id, format: .portrait, side: 260) }
+                        .clipped()
+                        .opacity(state.drag?.id == id ? 0.25 : 1)
+                        .contentShape(.rect)
+                        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("editor")).onChanged { drag in
+                            guard set.photos.count < 20 else { return }
+                            if state.drag == nil { state.drag = .init(id: id, isSpare: true, location: drag.location, grip: .zero, size: CGSize(width: 84, height: 105), slot: nil) }
+                            guard state.drag?.id == id else { return }
+                            state.drag?.location = drag.location
+                            let now = slot(drag.location)
+                            if now != state.drag?.slot { withAnimation(.snappy(duration: 0.22)) { state.drag?.slot = now } }
+                        }.onEnded { _ in drop() })
+                        .onTapGesture { swap(id) }
+                        .accessibilityLabel("Another photo that fits")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("spare")
+                }
+            }
+            .frame(minHeight: 60, alignment: .top)
+        }
+        .overlay { if isLeaving { Rectangle().strokeBorder(Kit.alert.opacity(canLeave ? 1 : 0.4), lineWidth: 1).padding(-8) } }
+    }
+
+    private func slot(_ at: CGPoint) -> Int? {
+        guard board.contains(at) else { return nil }
+        let count = set.photos.count + 1, fit = Board.fit(count, width: board.width, height: board.height, aspect: set.format.aspect ?? 0.8, gap: 6)
+        let rows = CGFloat((count + fit.columns - 1) / fit.columns)
+        let left = (board.width - fit.width * CGFloat(fit.columns) - 6 * CGFloat(fit.columns - 1)) / 2, top = max(0, (board.height - fit.height * rows - 6 * (rows - 1)) / 2)
+        return Board.slot(x: at.x - board.minX - left, y: at.y - board.minY - top, count: count, columns: fit.columns, width: fit.width, height: fit.height, gap: 6)
+    }
+
+    private func drop() {
+        guard let drag = state.drag else { return }
+        withAnimation(.snappy(duration: 0.25)) {
+            state.drag = nil
+            if let slot = drag.slot {
+                edit { $0.photos = Board.moved($0.photos, drag.id, to: slot) }
+                state.selected = drag.id
+            }
+        }
+    }
+
+    private func swap(_ id: String) {
+        withAnimation(.snappy) {
+            if let selected = state.selected, set.photos.contains(selected) {
+                edit { set in if let i = set.photos.firstIndex(of: selected) { set.photos[i] = id } }
+            } else if set.photos.count < 20 {
+                edit { $0.photos.append(id) }
+            }
+            state.selected = id
+        }
+    }
+}
+
+/// The photo under the finger.
+struct Held: View {
+    let drag: EditorState.Drag
+    let set: PhotoSet
+
+    var body: some View {
+        Photo(id: drag.id, format: set.format, side: 420, framing: set.frames?[drag.id], set: set)
+            .frame(width: drag.size.width, height: drag.size.height)
+            .overlay { Rectangle().strokeBorder(drag.slot == nil && !drag.isSpare ? Kit.alert : Kit.signal, lineWidth: 2) }
+            .scaleEffect(1.07)
+            .position(x: drag.location.x + drag.grip.width, y: drag.location.y + drag.grip.height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
