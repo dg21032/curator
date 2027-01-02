@@ -16,6 +16,7 @@ struct EditorView: View {
     @State private var sharing: Shared?
     @State private var exported: Int?
     @State private var isRenaming = false
+    @State private var isLeaving = false
     @State private var newTitle = ""
     @State private var isSaved = false
     /// What to do with the files after the question about Pro.
@@ -27,7 +28,21 @@ struct EditorView: View {
     enum Way: String { case save, share }
 
     var body: some View {
-        if let set = model.set(id) { page(shown(set)) } else { ContentUnavailableView("This set was deleted", systemImage: "square.stack") }
+        if let set = model.set(id) {
+            page(shown(set))
+                .navigationBarBackButtonHidden(set.isDraft == true)
+                .toolbar {
+                    if set.isDraft == true {
+                        ToolbarItem(placement: .navigation) { Button("Back", systemImage: "chevron.backward") { isLeaving = true }.accessibilityIdentifier("BackButton") }
+                    }
+                }
+                .alert("Save this set?", isPresented: $isLeaving) {
+                    Button("Save") { model.keep(id); model.path = [] }
+                    Button("Discard", role: .destructive) { model.discard(id) }
+                    Button("Keep editing", role: .cancel) {}
+                } message: { Text("It isn't in your sets yet. Your photos stay in your library either way.") }
+                .onChange(of: model.wantedTool, initial: true) { _, new in if let new { state.close(); state.tool = new; model.wantedTool = nil } }
+        } else { ContentUnavailableView("This set was deleted", systemImage: "square.stack") }
     }
 
     /// The set with whatever a finger is changing right now.
@@ -85,7 +100,7 @@ struct EditorView: View {
         .onDisappear { state.songs.stop(); trying?.cancel() }
         .sheet(item: $around) { MakeSetView(seeds: $0.ids, lens: $0.lens) }
         .sheet(item: $sharing) { ShareSheet(files: $0.files) { model.exported(id) } }
-        .confirmationDialog("Delete this set?", isPresented: $isDeleting, titleVisibility: .visible) { Button("Delete set", role: .destructive) { model.delete(id) } } message: { Text("Your photos stay in your library.") }
+        .confirmationDialog("Delete this set?", isPresented: $isDeleting, titleVisibility: .visible) { Button("Delete set", role: .destructive) { model.delete([id]) } } message: { Text("Your photos stay in your library.") }
         .alert("^[\(gone.count) photo](inflect: true) can't be found", isPresented: Binding(get: { !gone.isEmpty }, set: { if !$0 { gone = [] } })) {
             let missing = gone
             Button("Take out of the set") { withAnimation(.snappy) { edit { $0.photos.removeAll(where: missing.contains) } } }
@@ -152,6 +167,10 @@ struct EditorView: View {
                 Spacer(minLength: 0)
                 if state.isChoosingSource { Button { state.isChoosingSource = false } label: { Text("Cancel").link() } }
                 else if state.tool == .arrange { if room.isWide { tryAnother(set, isPlain: true) }; Button { state.isSelecting = true; state.isAdding = false } label: { Text("Select").link() }.accessibilityIdentifier("select") }
+            }
+            if !isOpen, !state.isSelecting, !state.isChoosingSource {
+                Button { model.help = .init(topic: state.tool.rawValue) } label: { Image(systemName: "questionmark.circle").foregroundStyle(Kit.steel).frame(width: 32, height: 44).contentShape(.rect) }
+                    .accessibilityLabel("Help").accessibilityIdentifier("editorHelp")
             }
             if state.tool == .style, !state.isChoosingSource {
                 Button { state.isComparing.toggle() } label: { Text(state.isComparing ? "Showing original" : "Show original").link(state.isComparing ? Kit.signal : Kit.bone) }.accessibilityAddTraits(state.isComparing ? .isSelected : [])
@@ -304,6 +323,7 @@ struct EditorView: View {
                 }
                 if room.isWide { Spacer() }
                 Menu {
+                    if set.isDraft == true { Button("Save to my sets", systemImage: "checkmark") { model.keep(id); state.say("Saved to your sets") } }
                     Button("Save to Photos", systemImage: "square.and.arrow.down") { start(set, .save) }
                     Button("Share", systemImage: "square.and.arrow.up") { start(set, .share) }
                     if let caption = set.caption { Button("Copy caption", systemImage: "doc.on.doc") { UIPasteboard.general.string = caption; state.say("Caption copied") } }
@@ -325,9 +345,11 @@ struct EditorView: View {
 
     private func bar(_ set: PhotoSet) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
+            if set.isDraft == true { Button("Save", systemImage: "checkmark") { model.keep(id); state.say("Saved to your sets") }.accessibilityIdentifier("saveSet") }
             Button("Undo", systemImage: "arrow.uturn.backward") { state.live = nil; if let now = model.set(id), let old = state.undo(now) { withAnimation(.snappy) { model.restore(old) } } }.disabled(state.undos.isEmpty).accessibilityIdentifier("undo")
             Button("Redo", systemImage: "arrow.uturn.forward") { state.live = nil; if let now = model.set(id), let new = state.redo(now) { withAnimation(.snappy) { model.restore(new) } } }.disabled(state.redos.isEmpty)
             Menu("More", systemImage: "ellipsis") {
+                Button("Help with \(state.tool.rawValue.capitalized)", systemImage: "questionmark.circle") { model.help = .init(topic: state.tool.rawValue) }
                 Button("Best order", systemImage: "arrow.left.and.right") { sort("Already in the best order", by: Sequencer.order) }
                 Button("Order by date", systemImage: "calendar") { sort("Already in order of date") { $0.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } } }
                 Button("Make another like this", systemImage: "square.stack") { around = Around(ids: set.lens == .story ? [] : Array(set.photos.prefix(3)), lens: set.lens) }

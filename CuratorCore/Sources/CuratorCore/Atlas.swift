@@ -165,6 +165,24 @@ public final class Atlas: Sendable {
         return lands.isEmpty ? nil : lands.prefix(2).map(\.name).joined(separator: " and ")
     }
 
+    /// The photos of every town that has a few, in the order given.
+    public func towns(_ spots: [String: Spot], order: [String], smallest: Int = 5) -> [(name: String, ids: [String])] {
+        // By the tenth of a degree, because looking up each photo would take a while.
+        var blocks: [Int: [String]] = [:], first: [Int: Int] = [:]
+        for (i, id) in order.enumerated() {
+            guard let spot = spots[id] else { continue }
+            let key = Int((spot.latitude * 10).rounded(.down)) * 10_000 + Int((spot.longitude * 10).rounded(.down))
+            blocks[key, default: []].append(id)
+            if first[key] == nil { first[key] = i }
+        }
+        var found: [String: [String]] = [:]
+        for (key, _) in first.sorted(by: { $0.value < $1.value }) {
+            guard let ids = blocks[key], let name = town(spots[ids[0]]!) else { continue }
+            found[name, default: []] += ids
+        }
+        return found.filter { $0.value.count >= smallest }.sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.map { (name: $0.key, ids: $0.value) }
+    }
+
     /// Countries and towns with the most photos, to offer as choices.
     public func common(_ spots: [Spot], limit: Int = 10) -> [String] {
         let lands = Dictionary(grouping: spots, by: country).filter { $0.value.count >= 3 && !$0.key.isEmpty }.sorted { ($0.value.count, $1.key) > ($1.value.count, $0.key) }.map(\.key)

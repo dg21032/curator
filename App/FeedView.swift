@@ -40,6 +40,7 @@ struct FeedView: View {
             .measures($room)
             .background(Color.paper)
             .navigationTitle("Feed")
+            .toolbar { ToolbarItem(placement: .primaryAction) { HelpButton(topic: "feed") } }
         }
         .onChange(of: picked) { _, new in
             let all = new.compactMap(\.itemIdentifier), ids = all.filter { Library.asset($0) != nil }
@@ -65,7 +66,7 @@ struct FeedView: View {
                 Text("See it before you post it").font(.wall)
                 Text("Pick your last few posts from your photos. The sets you plan appear above them, cropped the way a profile shows them.").foregroundStyle(Color.quiet)
                 picker("Choose your posts").buttonStyle(BigButton())
-                if !model.saved.sets.isEmpty { plan }
+                if !model.kept.isEmpty { plan }
             }
             .padding(.horizontal, 20)
         } else {
@@ -85,7 +86,7 @@ struct FeedView: View {
 
     /// What to post, in which order, and when.
     private var plan: some View {
-        let others = model.saved.sets.filter { $0.posted == nil && !model.saved.plan.contains($0.id) }
+        let others = model.kept.filter { $0.posted == nil && !model.saved.plan.contains($0.id) }
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Plan").font(.wallSmall).accessibilityAddTraits(.isHeader)

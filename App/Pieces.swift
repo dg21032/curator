@@ -178,6 +178,16 @@ struct BigButton: ButtonStyle {
     }
 }
 
+/// Opens the guide at what this page is about.
+struct HelpButton: View {
+    @Environment(AppModel.self) private var model
+    let topic: String?
+
+    var body: some View {
+        Button("Help", systemImage: "questionmark") { model.help = .init(topic: topic) }.accessibilityIdentifier("help")
+    }
+}
+
 extension Font {
     static let wall = Font.system(.title2, weight: .semibold).width(.expanded)
     static let wallSmall = Font.system(.headline, weight: .semibold).width(.expanded)

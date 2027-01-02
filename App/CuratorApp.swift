@@ -54,6 +54,8 @@ struct RootView: View {
                 }
             }
         }
+        .sheet(item: $model.help) { GuideView(topic: $0.topic) }
+        .sheet(isPresented: $model.isWalking, onDismiss: { if model.asksVibe { model.asksVibe = false; model.isAskingVibe = true } }) { WalkthroughView() }
         .sheet(item: $model.paywall) { ProView(reason: $0) }
         .sheet(isPresented: $model.isAskingVibe) { VibeView(isFirst: model.saved.vibe == nil) }
         .onChange(of: Reminders.shared.opened) { model.openFromOutside() }

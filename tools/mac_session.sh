@@ -55,7 +55,7 @@ timings() { limit 60 xcrun simctl spawn "$D" log show --last 8m --info --debug -
 taps() { # folder for pictures, then test names
   local folder=$1; shift; mkdir -p "$folder"; local only=(); for t in "$@"; do only+=("-only-testing:CuratorUITests/CuratorUITests/$t"); done
   xcrun simctl keychain "$D" reset; ready || return 1 # without photos every test would fail
-  TEST_RUNNER_SHOTS="$folder" limit 1500 xcodebuild test-without-building $project -destination "id=$D" "${only[@]}" CODE_SIGNING_ALLOWED=NO > test.log 2>&1
+  TEST_RUNNER_SHOTS="$folder" limit 2100 xcodebuild test-without-building $project -destination "id=$D" "${only[@]}" CODE_SIGNING_ALLOWED=NO > test.log 2>&1
   grep -E "error: |Executed [0-9]+ test|TEST EXECUTE|passed \(|failed \(" test.log | sort -u | head -40 >> "$out/result.txt"
   for report in $(find ~/Library/Logs/DiagnosticReports -name 'Curator*.ips' -newer "$out/sha.txt" 2>/dev/null | head -2); do
     grep -oE '"(symbol|sourceFile|sourceLine|type|signal|indicator)" ?: ?("[^"]*"|[0-9]+)' "$report" | head -70 | tr '\n' ' ' >> "$out/crashes.txt"; echo >> "$out/crashes.txt"
@@ -82,6 +82,7 @@ duo() { # folder for pictures
   for s in set browse; do show $s; fold 100; sleep 3; snap "propped-$s"; fold open; sleep 1; done
   # The editor's other pages, open and propped up.
   for m in open crop style caption songs; do show set 8 -mode $m; snap "book-set-$m"; done
+  for s in walkthrough guide; do show $s; snap "book-$s"; done
   fold orient landscape-left; show set 8 -mode style; fold 100; sleep 3; snap "propped-set-style"; fold open; fold orient portrait; sleep 2
   # Every page through opening and closing, without starting again. A page that measured wide must not stay wide.
   fold orient portrait; sleep 2
@@ -125,7 +126,7 @@ while :; do
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
       vision
-      taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testThePlanForAFeed testSettingAVibe testSetsAreReady testTheFreePlanCountsSaves && passed=1
+      taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testThePlanForAFeed testSettingAVibe testTheGuide testSavingAndDeleting testSetsAreReady testTheFreePlanCountsSaves && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       [ -n "$passed" ] && { duo "$out/shots/duo" || passed=""; }
     fi

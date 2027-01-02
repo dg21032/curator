@@ -77,12 +77,15 @@ extension Library {
         }
     }
 
-    /// Every country with a few photos, most first.
+    /// Every country and town with a few photos, most first.
     static func countries(_ spots: [String: Spot], order: [String]) -> [Gallery] {
-        Dictionary(grouping: order.filter { spots[$0] != nil }) { Atlas.shared.country(spots[$0]!) }
+        let lands = Dictionary(grouping: order.filter { spots[$0] != nil }) { Atlas.shared.country(spots[$0]!) }
             .filter { $0.value.count >= 3 && !$0.key.isEmpty }
             .map { Gallery(id: "country" + $0.key, title: $0.key, count: $0.value.count, cover: $0.value[$0.value.count / 2], source: .ids($0.value)) }
-            .sorted { ($0.count, $1.title) > ($1.count, $0.title) }
+        let names = Set(lands.map(\.title))
+        let towns = Atlas.shared.towns(spots, order: order).filter { !names.contains($0.name) }
+            .map { Gallery(id: "town" + $0.name, title: $0.name, count: $0.ids.count, cover: $0.ids[$0.ids.count / 2], source: .ids($0.ids)) }
+        return (lands + towns).sorted { ($0.count, $1.title) > ($1.count, $0.title) }
     }
 
     #if DEBUG
@@ -142,6 +145,8 @@ struct BrowseView: View {
     @State private var trips: [Gallery] = []
     @State private var countries: [Gallery] = []
     @State private var isLoaded = false
+    /// Sections that show everything they have.
+    @State private var opened: Set<String> = []
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .footnote) private var faceWidth = 84.0
     @State private var room = Room()
@@ -156,12 +161,12 @@ struct BrowseView: View {
                     if model.scanner.isScanning { ReadingLine() }
                     describe
                     section("Start from your photos", everything + kinds)
+                    if People.isSupported { peopleSection }
+                    section("Places", countries, none: model.scanner.hasListed && isLoaded ? "None of your photos have a location. Turn it on for Camera in iPhone Settings, and new ones show up here." : nil)
                     section("Trips", trips)
+                    section("Albums", albums)
                     if !model.saved.ready.isEmpty { ready }
                     vibe
-                    if People.isSupported { peopleSection }
-                    section("Places", countries)
-                    section("Albums", albums)
                     if isLoaded, !model.scanner.isScanning, model.scanner.hasListed, model.scanner.total < SetBuilder.smallest {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(model.scanner.total == 0 ? "No photos yet" : "A few more photos").font(.wall)
@@ -177,6 +182,7 @@ struct BrowseView: View {
             .measures($room)
             .background(Color.paper)
             .navigationTitle("Browse")
+            .toolbar { ToolbarItem(placement: .primaryAction) { HelpButton(topic: nil) } }
             .navigationDestination(for: Gallery.self) { GalleryView(gallery: $0) }
         }
         .task(id: [model.scanner.total, model.scanner.spots.count]) { await load() }
@@ -195,6 +201,7 @@ struct BrowseView: View {
                 Button("Got it") { withAnimation(.snappy) { model.saved.knowsHow = true }; model.save() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("gotIt")
             }
             HowSteps()
+            Button { model.isWalking = true } label: { Label("Take the walkthrough", systemImage: "play").frame(minHeight: 30) }.buttonStyle(.bordered).fontWeight(.medium)
         }
         .padding(16)
         .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 4))
@@ -252,9 +259,16 @@ struct BrowseView: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(model.saved.ready) { set in
-                        Button { model.keep(set) } label: { SetCard(set: set, inset: 0, id: "ready") }
+                        Button { model.look(at: set) } label: { SetCard(set: set, inset: 0, id: "ready") }
                             .buttonStyle(.plain)
                             .frame(width: min(300, max(0, (room.isWide ? room.middle : room.width) - 56)))
+                            .overlay(alignment: .topTrailing) {
+                                Button { withAnimation { model.turnDown(set) } } label: {
+                                    Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.white).frame(width: 30, height: 30).background(.black.opacity(0.55), in: .circle).frame(width: 44, height: 44).contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Not this one")
+                            }
                             .contextMenu { Button("Not this one", systemImage: "xmark") { withAnimation { model.turnDown(set) } } }
                             .accessibilityAction(named: "Not this one") { model.turnDown(set) }
                     }
@@ -281,28 +295,45 @@ struct BrowseView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ galleries: [Gallery]) -> some View {
-        if !galleries.isEmpty {
+    private func section(_ title: String, _ galleries: [Gallery], none: String? = nil) -> some View {
+        if !galleries.isEmpty || none != nil {
+            let isOpen = opened.contains(title) || typeSize.isAccessibilitySize
             VStack(alignment: .leading, spacing: 14) {
-                Text(title).font(.wallSmall).accessibilityAddTraits(.isHeader)
-                LazyVGrid(columns: room.columns(narrow: typeSize.isAccessibilitySize ? 1 : 2, perSide: typeSize.isAccessibilitySize ? 1 : 2, spacing: 12, margin: 20), alignment: .leading, spacing: 20) {
-                    ForEach(galleries) { one in
-                        NavigationLink(value: one) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: one.cover, side: 500) }.clipped().padding(.bottom, 4).accessibilityHidden(true)
-                                Text(one.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                                Text([one.detail, "\(one.count.formatted()) photos"].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.quiet)
-                            }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("gallery")
+                HStack {
+                    Text(title).font(.wallSmall).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if galleries.count > 2, !typeSize.isAccessibilitySize {
+                        Button(isOpen ? "See less" : "See all \(galleries.count)") { withAnimation(.snappy) { if isOpen { opened.remove(title) } else { opened.insert(title) } } }
+                            .font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityLabel(isOpen ? "See fewer \(title)" : "See all \(title)")
                     }
                 }
+                .padding(.horizontal, 20)
+                if galleries.isEmpty, let none { Text(none).font(.subheadline).foregroundStyle(Color.quiet).padding(.horizontal, 20) }
+                else if isOpen {
+                    LazyVGrid(columns: room.columns(narrow: typeSize.isAccessibilitySize ? 1 : 2, perSide: typeSize.isAccessibilitySize ? 1 : 2, spacing: 12, margin: 20), alignment: .leading, spacing: 20) { ForEach(galleries) { card($0) } }
+                        .padding(.horizontal, 20)
+                } else {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 12) { ForEach(galleries) { card($0).frame(width: 144) } }.padding(.horizontal, 20)
+                    }
+                    .scrollIndicators(.hidden)
+                }
             }
-            .padding(.horizontal, 20)
         }
+    }
+
+    private func card(_ one: Gallery) -> some View {
+        NavigationLink(value: one) {
+            VStack(alignment: .leading, spacing: 2) {
+                Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: one.cover, side: 500) }.clipped().padding(.bottom, 4).accessibilityHidden(true)
+                Text(one.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                Text([one.detail, "\(one.count.formatted()) photos"].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.quiet)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("gallery")
     }
 
     private var peopleSection: some View {
@@ -407,8 +438,7 @@ struct GalleryView: View {
             guard !Task.isCancelled else { return }
             guard let set else { failure = model.notFound ?? "That didn't make a set. Try other photos."; return }
             picks = []
-            model.tab = .sets
-            model.path = [set.id]
+            model.show(set.id)
         }
     }
 
@@ -444,6 +474,7 @@ struct GalleryView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .primaryAction) { HelpButton(topic: "pick") }
             if let person {
                 ToolbarItem(placement: .primaryAction) { Button(person.name == nil ? "Add name" : "Rename", systemImage: "pencil") { name = person.name ?? ""; isNaming = true } }
             }

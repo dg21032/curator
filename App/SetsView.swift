@@ -5,6 +5,8 @@ import SwiftUI
 struct SetsView: View {
     @Environment(AppModel.self) private var model
     @State private var room = Room()
+    @State private var isSelecting = false
+    @State private var picks: Set<UUID> = []
     @Environment(\.accessibilityReduceMotion) private var still
 
     /// Two columns with the fold between them, or one.
@@ -19,7 +21,8 @@ struct SetsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if model.saved.sets.isEmpty { empty }
-                    let plan = Set(model.saved.plan), all = model.saved.sets
+                    let plan = Set(model.saved.plan), all = model.kept
+                    group("Not saved yet", model.drafts)
                     group("Working on", all.filter { $0.posted == nil && !plan.contains($0.id) })
                     group("Planned", model.planned.reversed())
                     group("Posted", all.filter { $0.posted != nil })
@@ -29,6 +32,11 @@ struct SetsView: View {
             .measures($room)
             .background(Color.paper)
             .navigationTitle("Sets")
+            .toolbar {
+                if !model.saved.sets.isEmpty {
+                    ToolbarItem(placement: .primaryAction) { Button(isSelecting ? "Done" : "Select", systemImage: isSelecting ? "xmark" : "checkmark.circle") { withAnimation(.snappy) { isSelecting.toggle(); picks = [] } }.accessibilityIdentifier("selectSets") }
+                }
+            }
             .navigationDestination(for: UUID.self) { EditorView(id: $0).id($0) }
             .safeAreaInset(edge: .bottom) { bar }
         }
@@ -38,11 +46,39 @@ struct SetsView: View {
     private func group(_ title: String, _ sets: [PhotoSet]) -> some View {
         if !sets.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                if sets.count < model.saved.sets.count { Text(title).font(.wallSmall).padding(.horizontal, 20).accessibilityAddTraits(.isHeader) }
+                if sets.count < model.saved.sets.count || title == "Not saved yet" { Text(title).font(.wallSmall).padding(.horizontal, 20).accessibilityAddTraits(.isHeader) }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
-                    ForEach(sets) { set in NavigationLink(value: set.id) { SetCard(set: set) }.buttonStyle(.plain) }
+                    ForEach(sets) { card($0) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func card(_ set: PhotoSet) -> some View {
+        if isSelecting {
+            let isOn = picks.contains(set.id)
+            Button { if isOn { picks.remove(set.id) } else { picks.insert(set.id) } } label: {
+                SetCard(set: set).overlay(alignment: .topTrailing) {
+                    Image(systemName: isOn ? "checkmark.circle.fill" : "circle").font(.title2).symbolRenderingMode(.palette).foregroundStyle(isOn ? Color.paper : .white, isOn ? Color.ink : .black.opacity(0.3)).padding(10)
+                }
+                .opacity(isOn ? 0.7 : 1)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+        } else {
+            NavigationLink(value: set.id) { SetCard(set: set) }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    if set.isDraft == true { Button("Save", systemImage: "checkmark") { model.keep(set.id) } }
+                    if set.posted == nil {
+                        let isPlanned = model.saved.plan.contains(set.id)
+                        Button(isPlanned ? "Take out of feed plan" : "Add to feed plan", systemImage: "square.grid.3x3") { model.plan(set.id, !isPlanned) }
+                    }
+                    Button("Select", systemImage: "checkmark.circle") { picks = [set.id]; isSelecting = true }
+                    Button("Delete", systemImage: "trash", role: .destructive) { withAnimation(.snappy) { model.delete([set.id]) } }
+                }
+                .accessibilityAction(named: "Delete") { model.delete([set.id]) }
         }
     }
 
@@ -65,7 +101,31 @@ struct SetsView: View {
         .frame(width: room.isWide ? room.middle : nil)
     }
 
+    /// After deleting, the way back. While selecting, what to do with them.
     private var bar: some View {
+        VStack(spacing: 0) {
+            if !model.deleted.isEmpty {
+                HStack {
+                    Text(model.deleted.count == 1 ? "Deleted 1 set" : "Deleted \(model.deleted.count) sets")
+                    Spacer()
+                    Button("Undo") { withAnimation(.snappy) { model.undelete() } }.fontWeight(.semibold).frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("undelete")
+                }
+                .font(.subheadline).foregroundStyle(Color.paper).tint(Color.paper)
+                .padding(.horizontal, 20).background(Color.ink)
+                .transition(.opacity)
+            }
+            if isSelecting {
+                SplitBar(room: room) { Text("Your photos stay in your library.") } button: {
+                    Button(picks.isEmpty ? "Choose sets to delete" : picks.count == 1 ? "Delete 1 set" : "Delete \(picks.count) sets") {
+                        withAnimation(.snappy) { model.delete(picks); isSelecting = false; picks = [] }
+                    }
+                    .buttonStyle(BigButton()).disabled(picks.isEmpty).accessibilityIdentifier("deletePicked")
+                }
+            } else { makeBar }
+        }
+    }
+
+    private var makeBar: some View {
         SplitBar(room: room) { countLine } button: {
             Button("Make a set") { model.request = .init() }
                 .buttonStyle(BigButton())
@@ -80,7 +140,7 @@ struct SetsView: View {
             Text(left == 0 ? "Making sets is free. You can save more on \(WeeklySets().renews().formatted(.dateTime.weekday(.wide)))." : "Making sets is free. \(left) left to save this week.")
                 .font(.footnote).foregroundStyle(Color.quiet)
         } else if room.isWide {
-            Text("^[\(model.saved.sets.count) set](inflect: true)").font(.footnote).foregroundStyle(Color.quiet)
+            Text("^[\(model.kept.count) set](inflect: true)").font(.footnote).foregroundStyle(Color.quiet)
         }
     }
 }
@@ -171,6 +231,7 @@ struct MakeSetView: View {
     @State private var search: Task<Void, Never>?
     @State private var hasHidden = false
     @State private var showsMore = false
+    @State private var isHelping = false
     @Environment(\.accessibilityReduceMotion) private var still
     /// The lists of places and words are in memory. Loading them takes a second the first time.
     @State private var isWarm = false
@@ -215,7 +276,8 @@ struct MakeSetView: View {
             .background(Color.paper)
             .navigationTitle("New set")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .primaryAction) { Button("Help", systemImage: "questionmark") { isHelping = true } } }
+            .sheet(isPresented: $isHelping) { GuideView(topic: "kinds", canGo: false) }
             .onAppear { model.notFound = nil; model.hasCloser = false }
             .task { await Task.detached { _ = Atlas.shared.isLoaded; _ = Tokenizer.shared.encode("a") }.value; isWarm = true }
             .onDisappear { search?.cancel() }
@@ -353,8 +415,7 @@ struct MakeSetView: View {
             guard let set, !Task.isCancelled else { return }
             search = nil
             dismiss()
-            model.tab = .sets
-            model.path = [set.id]
+            model.show(set.id)
         }
     }
 }

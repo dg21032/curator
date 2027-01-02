@@ -50,9 +50,12 @@ final class CuratorUITests: XCTestCase {
     }
 
     // iPhone Duo has its toolbar and tabs down the side, outside the usual bars.
-    private func back() {
+    private func back(saving: Bool = true) {
         let button = app.buttons["BackButton"].firstMatch
         (button.exists ? button : app.navigationBars.buttons.firstMatch).tap()
+        // A new set asks what to do with it.
+        let save = app.alerts["Save this set?"].buttons[saving ? "Save" : "Discard"]
+        if save.waitForExistence(timeout: 2) { save.tap() }
         XCTAssertTrue(app.buttons["makeSet"].waitForExistence(timeout: 15))
     }
     private func tab(_ name: String) {
@@ -183,7 +186,7 @@ final class CuratorUITests: XCTestCase {
         tab("Profile")
         shot("9-settings")
         app.buttons["how"].tap()
-        need(app.staticTexts["Tap photos"], "the instructions")
+        need(app.buttons["walkthrough"], "the instructions")
         shot("9-how")
     }
 
@@ -323,6 +326,77 @@ final class CuratorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["feeling-moody"].isSelected)
         app.buttons["feeling-moody"].tap(); app.buttons["feeling-nostalgic"].tap()
         app.buttons["setVibe"].tap() // none, so the other tests start the same way
+    }
+
+    /// The guide finds answers and opens what they're about, and the walkthrough goes to the end.
+    func testTheGuide() {
+        start("pro")
+        app.buttons["help"].firstMatch.tap()
+        app.buttons["walkthrough"].tap()
+        let next = app.buttons["next"]
+        need(next, "the walkthrough")
+        for (i, title) in ["Pick photos you like", "Get a set that goes together", "Make it yours", "Take it to your post", "See it before you post it"].enumerated() {
+            let heading = app.staticTexts[title]
+            need(heading, title)
+            shot("19-walk-\(i + 1)", after: 1)
+            XCTAssertTrue(heading.isHittable, title)
+            if i < 4 { next.tap() }
+        }
+        next.tap()
+        need(app.buttons["makeFromThis"], "all photos after the walkthrough")
+        app.buttons["help"].firstMatch.tap()
+        need(app.navigationBars.staticTexts["Start from photos you like"].firstMatch, "help for this page")
+        shot("19-topic")
+        app.buttons["Done"].firstMatch.tap()
+        back()
+        makeSet("Same colors")
+        app.buttons["tool-style"].tap()
+        app.buttons["editorHelp"].tap()
+        need(app.staticTexts["Copy look"].firstMatch, "what Copy look does")
+        shot("19-style-help")
+        app.buttons["Done"].firstMatch.tap()
+        back()
+        tab("Profile")
+        app.buttons["how"].tap()
+        let search = app.searchFields.firstMatch
+        need(search, "search in the guide")
+        search.tap()
+        search.typeText("crop shape")
+        need(app.buttons["topic-crop"], "the topic about cropping")
+        shot("19-search")
+        app.buttons["topic-crop"].tap()
+        app.buttons["showMe"].tap()
+        need(app.descendants(matching: .any).matching(identifier: "stage").firstMatch, "the crop page")
+    }
+
+    /// Nothing is kept without asking, and what's deleted can come back.
+    func testSavingAndDeleting() {
+        start("pro")
+        tab("Sets")
+        let cards = app.buttons.matching(identifier: "setCard")
+        let before = cards.count
+        makeSet("Same colors")
+        shot("20-unsaved")
+        app.buttons["BackButton"].firstMatch.tap()
+        need(app.alerts["Save this set?"], "the question")
+        shot("20-save-question", after: 1)
+        app.alerts.buttons["Discard"].tap()
+        XCTAssertTrue(app.buttons["makeSet"].waitForExistence(timeout: 15))
+        tab("Sets")
+        XCTAssertEqual(cards.count, before, "A discarded set was kept")
+        makeSet("Same colors")
+        app.buttons["saveSet"].firstMatch.tap()
+        back()
+        need(cards.firstMatch, "the saved set")
+        let name = cards.firstMatch.label
+        app.buttons["selectSets"].firstMatch.tap()
+        cards.firstMatch.tap()
+        shot("20-select-sets")
+        app.buttons["deletePicked"].tap()
+        need(app.buttons["undelete"], "Undo")
+        shot("20-deleted", after: 0)
+        app.buttons["undelete"].tap()
+        need(app.buttons.matching(NSPredicate(format: "identifier == 'setCard' AND label == %@", name)).firstMatch, "the set that came back")
     }
 
     /// Sets are waiting without anyone asking, and opening one keeps it.

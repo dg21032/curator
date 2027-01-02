@@ -28,6 +28,8 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     var looks: [String: Look]?
     /// Crops that were moved by hand.
     var frames: [String: Framing]?
+    /// Made, but nobody said to keep it yet.
+    var isDraft: Bool?
     /// What it was made from, so another one can be made the same way.
     var seeds: [String]?
     var source: [String]?
@@ -102,6 +104,43 @@ final class AppModel {
     struct Request: Identifiable { let id = UUID(); var words = "" }
     var request: Request?
     var isAskingVibe = false
+    /// The guide, at one topic or at its list.
+    struct Help: Identifiable { let id = UUID(); var topic: String? }
+    var help: Help?
+    var isWalking = false
+    @ObservationIgnored var asksVibe = false
+    /// What the editor should show, when the guide sends somebody there.
+    var wantedTool: EditorState.Tool?
+
+    /// Opens what a topic in the guide is about, once the guide is out of the way.
+    func go(to place: GuideTopic.Place) {
+        help = nil
+        isWalking = false
+        Task {
+            try? await Task.sleep(for: .seconds(0.7)) // a page that's still closing would swallow the next one
+            func edit(_ tool: EditorState.Tool) {
+                if path.isEmpty, let newest = saved.sets.first { path = [newest.id] }
+                wantedTool = tool
+                tab = .sets
+            }
+            switch place {
+            case .browse: browsing = []; tab = .browse
+            case .allPhotos:
+                tab = .browse
+                browsing = scanner.order.first.map { [Gallery(id: "all", title: "All photos", count: scanner.total, cover: $0, source: .all)] } ?? []
+            case .describe: request = .init()
+            case .arrange: edit(.arrange)
+            case .crop: edit(.crop)
+            case .style: edit(.style)
+            case .caption: edit(.caption)
+            case .songs: edit(.songs)
+            case .feed: tab = .feed
+            case .vibe: isAskingVibe = true
+            case .profile: tab = .settings
+            case .pro: paywall = .look
+            }
+        }
+    }
     /// Shown on the New set page, which covers the alert above.
     var notFound: String?
     /// Nothing clearly shows what was asked for, but there are photos that come closest.
@@ -144,8 +183,8 @@ final class AppModel {
         _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         checkAccess()
         if access == .full || access == .limited {
-            if saved.vibe == nil { isAskingVibe = true }
             await open()
+            if saved.knowsHow != true { asksVibe = saved.vibe == nil; isWalking = true } else if saved.vibe == nil { isAskingVibe = true }
         }
     }
 
@@ -160,7 +199,12 @@ final class AppModel {
         if !loaded {
             loaded = true
             weekly = Keychain.load(WeeklySets.self, "weekly") ?? WeeklySets()
-            if let old = Disk.load(Saved.self, "saved") { saved = old } else { Disk.keepCopy("saved") }
+            if let old = Disk.load(Saved.self, "saved") {
+                saved = old
+                // Left behind when iOS closed the app in the middle of things. The newest few are enough.
+                let old = Set(drafts.dropFirst(3).map(\.id))
+                saved.sets.removeAll { old.contains($0.id) }
+            } else { Disk.keepCopy("saved") }
             #if DEBUG
             if UserDefaults.standard.object(forKey: "used") != nil { weekly = WeeklySets(); for _ in 0..<UserDefaults.standard.integer(forKey: "used") { weekly.use() } }
             #endif
@@ -182,8 +226,10 @@ final class AppModel {
         if UserDefaults.standard.bool(forKey: "sampleAlbums") { await Library.makeSampleAlbums() }
         guard let page = UserDefaults.standard.string(forKey: "show") else { return }
         while !isReady || !scanner.isDone { try? await Task.sleep(for: .seconds(0.3)) }
-        if saved.sets.isEmpty { for lens in [Lens.color, .edit, .blend, .moment] { _ = await makeSet(lens: lens, count: 7, format: .portrait) } }
+        if saved.sets.isEmpty { for lens in [Lens.color, .edit, .blend, .moment] { _ = await makeSet(lens: lens, count: 7, format: .portrait) }; saved.sets.indices.forEach { saved.sets[$0].isDraft = nil } }
         if page == "feed" { saved.feed = Array(scanner.order.prefix(6)); tab = .feed }
+        if page == "walkthrough" { isWalking = true }
+        if page == "guide" { help = Help(topic: UserDefaults.standard.string(forKey: "topic")) }
         if page == "browse" || page == "gallery" { tab = .browse }
         if page == "feed" { saved.plan = saved.sets.prefix(4).map(\.id) }
         if page == "set" || page == "sets" { tab = .sets }
@@ -297,6 +343,7 @@ final class AppModel {
         if !seeds.isEmpty { set.seeds = seeds }
         set.source = source.map { Array($0.prefix(3000)) }
         guard keeps else { return set }
+        set.isDraft = true
         saved.sets.insert(set, at: 0)
         save()
         return set
@@ -314,6 +361,7 @@ final class AppModel {
         reorder(&set) { lens == .story ? $0.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } : Sequencer.order($0) }
         set.seeds = Array(ids.prefix(3))
         set.source = source.map { Array($0.prefix(3000)) }
+        set.isDraft = true
         saved.sets.insert(set, at: 0)
         save()
         return set
@@ -500,13 +548,74 @@ final class AppModel {
         save()
     }
 
-    /// Opening one puts it with the other sets.
-    func keep(_ set: PhotoSet) {
-        saved.ready.removeAll { $0.id == set.id }
-        if self.set(set.id) == nil { saved.sets.insert(set, at: 0) }
-        save()
+    /// Opening one doesn't keep it. Until it's saved, it also stays where it was.
+    func look(at set: PhotoSet) {
+        if self.set(set.id) == nil {
+            var draft = set
+            draft.isDraft = true
+            saved.sets.insert(draft, at: 0)
+            save()
+        }
+        show(set.id)
+    }
+
+    /// Where to go back to when a new set is thrown away.
+    @ObservationIgnored private var origin = Page.browse
+
+    func show(_ id: UUID) {
+        origin = tab
         tab = .sets
-        path = [set.id]
+        path = [id]
+    }
+
+    // MARK: Saving and deleting
+
+    /// The sets somebody kept.
+    var kept: [PhotoSet] { saved.sets.filter { $0.isDraft != true } }
+    var drafts: [PhotoSet] { saved.sets.filter { $0.isDraft == true } }
+
+    func keep(_ id: UUID) {
+        guard let i = saved.sets.firstIndex(where: { $0.id == id }), saved.sets[i].isDraft == true else { return }
+        saved.sets[i].isDraft = nil
+        saved.ready.removeAll { $0.id == id }
+        save()
+    }
+
+    /// Leaves the editor without the set.
+    func discard(_ id: UUID) {
+        path = []
+        tab = origin
+        saved.plan.removeAll { $0 == id }
+        saved.sets.removeAll { $0.id == id }
+        save()
+    }
+
+    /// What was just deleted, so it can come back.
+    private(set) var deleted: [PhotoSet] = []
+    @ObservationIgnored private var planBefore: [UUID] = []
+    @ObservationIgnored private var forgetting: Task<Void, Never>?
+
+    func delete(_ ids: Set<UUID>) {
+        let gone = saved.sets.filter { ids.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        planBefore = saved.plan
+        deleted = gone
+        path.removeAll(where: ids.contains)
+        saved.plan.removeAll(where: ids.contains)
+        saved.sets.removeAll { ids.contains($0.id) }
+        save()
+        forgetting?.cancel()
+        forgetting = Task { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled { deleted = [] } }
+    }
+
+    func undelete() {
+        forgetting?.cancel()
+        let here = Set(saved.sets.map(\.id))
+        saved.sets = (saved.sets + deleted.filter { !here.contains($0.id) }).sorted { $0.made > $1.made }
+        let back = Set(deleted.map(\.id)), now = saved.plan
+        saved.plan = planBefore.filter { back.contains($0) || now.contains($0) } + now.filter { !planBefore.contains($0) }
+        deleted = []
+        save()
     }
 
     func turnDown(_ set: PhotoSet) { saved.ready.removeAll { $0.id == set.id }; save() }
@@ -517,6 +626,7 @@ final class AppModel {
     func canExport(_ set: PhotoSet) -> Bool { set.isCounted != false || setsLeft != 0 }
 
     func exported(_ id: UUID) {
+        keep(id)
         guard set(id)?.isCounted == false else { return }
         change(id) { $0.isCounted = true }
         if !pro.isPro {
@@ -532,7 +642,7 @@ final class AppModel {
 
     func plan(_ id: UUID, _ on: Bool) {
         saved.plan.removeAll { $0 == id }
-        if on { saved.plan.insert(id, at: 0) }
+        if on { keep(id); saved.plan.insert(id, at: 0) }
         save()
     }
 
@@ -573,6 +683,7 @@ final class AppModel {
         guard let i = saved.sets.firstIndex(where: { $0.id == id }) else { return }
         let before = saved.sets[i].photos
         edit(&saved.sets[i])
+        if saved.sets[i].posted != nil { saved.sets[i].isDraft = nil }
         let now = saved.sets[i].photos, known = photos(saved.sets[i])
         if now != before {
             // Right after launch the measurements aren't loaded yet, and the old numbers are better than wrong ones.
@@ -592,16 +703,10 @@ final class AppModel {
         let now = Set(saved.sets[i].photos), isSame = now.intersection(old.photos).count * 2 >= min(now.count, old.photos.count)
         if isSame { old.isCounted = saved.sets[i].isCounted }
         old.posted = saved.sets[i].posted
+        old.isDraft = saved.sets[i].isDraft
         old.caption = saved.sets[i].caption
         saved.sets[i] = old
         saveSoon()
-    }
-
-    func delete(_ id: UUID) {
-        path.removeAll { $0 == id }
-        saved.plan.removeAll { $0 == id }
-        saved.sets.removeAll { $0.id == id }
-        save()
     }
 
     /// Photos that were deleted, or that Curator isn't allowed to see anymore.

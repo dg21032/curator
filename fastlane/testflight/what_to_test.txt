@@ -1,7 +1,12 @@
 New:
+- New sets aren't kept until you save, plan or export them. Leaving an unsaved one asks Save or Discard.
+- Delete sets: hold one, or tap Select and choose several. Undo brings them back.
+- Browse shows People and Places near the top, and towns as well as countries. Each section is one row with See all.
+- How Curator works (Profile) is now a full guide: every function, a question list, search, and buttons that open what a topic is about.
+- A walkthrough in five pages with your own photos. Start it from that page or from the top of Browse.
+- Help buttons (?) in Browse, albums, Feed, New set and the editor open the matching topic.
 - Browse is the first page now. Open a trip, a person, an album or All photos, tap the ones you like, and make a set around them. Or tap nothing and let Curator choose.
 - Ready for you moved to Browse. Sets holds your own, grouped into Working on, Planned and Posted.
-- Instructions: four steps on Browse, and the whole guide in Profile > How Curator works.
 - Show others (next to Ready for you) now looks through your whole library and brings up to five different sets. It remembers what it already showed.
 - Try another, in the editor: other photos for the same request, without starting over. Undo brings the last ones back.
 - Swap: tap a photo, tap Swap, tap the new one, and you see it big right away.

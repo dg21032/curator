@@ -422,6 +422,13 @@ final class CoreTests: XCTestCase {
         for (name, plain) in [("São Paulo", "sao paulo"), ("Stratford-upon-Avon", "stratford upon avon"), ("Coeur d'Alene", "coeur dalene"), ("PARIS", "paris")] { XCTAssertEqual(Atlas.plain(name), plain) }
     }
 
+    func testPhotosByTown() {
+        let all = (0..<8).map { (id: "ny\($0)", latitude: 40.72 + Double($0) / 100, longitude: -74.0) } + (0..<6).map { (id: "li\($0)", latitude: 38.72, longitude: -9.14) } + [(id: "one", latitude: 48.85, longitude: 2.35)]
+        let towns = Atlas.shared.towns(Atlas.shared.spots(all), order: all.map(\.id))
+        XCTAssertEqual(towns.map(\.name), ["New York City", "Lisbon"])
+        XCTAssertEqual(Set(towns[0].ids).count, 8)
+    }
+
     func testPlacesAreQuick() {
         let start = Date()
         for i in 0..<3000 { _ = Atlas.shared.spot(latitude: 35 + Double(i % 200) / 10, longitude: Double(i % 300) / 10) }
@@ -714,6 +721,19 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(next.isEmpty)
         for one in next { for old in ids { XCTAssertLessThanOrEqual(old.intersection(one.set.ids).count * 2, one.set.ids.count) } }
         XCTAssertTrue(SetBuilder(photos: []).several(requests, count: 4).isEmpty)
+    }
+
+    func testTheGuideIsComplete() {
+        let topics = Guide.sections.flatMap(\.topics)
+        XCTAssertEqual(Set(topics.map(\.id)).count, topics.count)
+        for one in topics { XCTAssertFalse(one.text.isEmpty || one.title.isEmpty || one.symbol.isEmpty, one.id) }
+        // What the help buttons ask for.
+        for id in ["save", "delete", "arrange", "crop", "style", "caption", "songs", "feed", "pick", "kinds"] { XCTAssertNotNil(Guide.topic(id), id) }
+        // Words people see in the app, or would ask about.
+        for word in ["swap", "copy look", "story", "same filter", "planned", "never suggest", "icloud", "screenshots", "9:16", "apple intelligence", "original", "uploaded", "subscriptions", "try another", "siri"] {
+            XCTAssertFalse(Guide.sections(matching: word).isEmpty, word)
+        }
+        XCTAssertTrue(Guide.sections(matching: "zzzz").isEmpty)
     }
 
     // MARK: Words and songs
