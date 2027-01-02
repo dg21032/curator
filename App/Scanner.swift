@@ -55,7 +55,7 @@ final class Scanner {
             await flush()
             isScanning = false
             #if DEBUG
-            if judged >= total, total > 0 { try? Data().write(to: URL.applicationSupportDirectory.appendingPathComponent("scanned")) }
+            if judged >= total, total > 0, !traits.isEmpty { try? Data().write(to: URL.applicationSupportDirectory.appendingPathComponent("scanned")) }
             #endif
             await People.shared.find(in: order)
             scan = nil

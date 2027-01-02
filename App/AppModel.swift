@@ -49,7 +49,7 @@ final class AppModel {
     /// Enough photos to choose from before the first set.
     static let enough = 24
 
-    var isReady: Bool { scanner.looked >= SetBuilder.smallest && (scanner.looked >= Self.enough || !scanner.isScanning) }
+    var isReady: Bool { traits.count >= SetBuilder.smallest && (traits.count >= Self.enough || !scanner.isScanning) }
     /// Counts up while a set from an album or a trip gets its photos ready.
     private(set) var preparing: (done: Int, of: Int)?
     var setsLeft: Int? { pro.isPro ? nil : weekly.left() }

@@ -27,22 +27,23 @@ enum Library {
 
     // MARK: Pictures
 
-    /// The smallest thumbnail, which Photos keeps ready. Waits for it, so never call this on the main thread.
-    static func tiny(_ asset: PHAsset) -> CGImage? {
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .fastFormat
-        options.resizeMode = .fast
-        options.isNetworkAccessAllowed = false
-        options.isSynchronous = true
-        var found: CGImage?
-        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 96, height: 96), contentMode: .aspectFill, options: options) { image, _ in found = image?.cgImage }
-        return found
+    /// The smallest thumbnail, which Photos usually keeps ready. When it has none, a bigger one made from the photo.
+    static func tiny(_ asset: PHAsset) async -> CGImage? {
+        if let quick = await request(asset, side: 96, mode: .fastFormat, network: false).flatMap(bitmap) { return quick }
+        return await thumbnail(asset, side: 200)
+    }
+
+    /// Some thumbnails arrive without plain pixels, and have to be drawn to get them.
+    private static func bitmap(_ image: UIImage) -> CGImage? {
+        if let ready = image.cgImage { return ready }
+        guard image.size.width > 0, image.size.height > 0 else { return nil }
+        return UIGraphicsImageRenderer(size: image.size).image { _ in image.draw(at: .zero) }.cgImage
     }
 
     /// A small picture for measuring, without downloading anything from iCloud.
     static func thumbnail(_ asset: PHAsset, side: CGFloat) async -> CGImage? {
-        if let sharp = await request(asset, side: side, mode: .highQualityFormat, network: false) { return sharp.cgImage }
-        return await request(asset, side: side, mode: .fastFormat, network: false)?.cgImage
+        if let sharp = await request(asset, side: side, mode: .highQualityFormat, network: false) { return bitmap(sharp) }
+        return await request(asset, side: side, mode: .fastFormat, network: false).flatMap(bitmap)
     }
 
     static func picture(_ id: String, side: CGFloat) async -> UIImage? {
@@ -57,7 +58,10 @@ enum Library {
         options.isNetworkAccessAllowed = network
         // These two modes answer exactly once.
         return await withCheckedContinuation { done in
-            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, _ in
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, info in
+                #if DEBUG
+                if image == nil { Analyzer.log.notice("FAILED thumbnail \(Int(side), privacy: .public): \(String(describing: info), privacy: .public)") }
+                #endif
                 done.resume(returning: image.map(upright))
             }
         }

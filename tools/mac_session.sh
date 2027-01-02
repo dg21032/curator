@@ -49,12 +49,12 @@ ready() { # installs the app and lets it measure the sample photos first, becaus
     [ "$i" = 15 ] && { sample "$(pgrep -x Curator | head -1)" 3 -mayDie 2> /dev/null | head -150 > "$out/sample.txt"; ps -Ao pcpu,comm -r | head -12 >> "$out/sample.txt"; }
     sleep 4
   done
-  note "PHOTOS NOT MEASURED"; timings
+  note "PHOTOS NOT MEASURED"; timings; publish "Not measured"; return 1
 }
 timings() { limit 60 xcrun simctl spawn "$D" log show --last 8m --info --debug --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "(SCAN|FAILED) .*" | sort | head -260 > "$out/vision.txt"; }
 taps() { # folder for pictures, then test names
   local folder=$1; shift; mkdir -p "$folder"; local only=(); for t in "$@"; do only+=("-only-testing:CuratorUITests/CuratorUITests/$t"); done
-  xcrun simctl keychain "$D" reset; ready
+  xcrun simctl keychain "$D" reset; ready || return 1 # without photos every test would fail
   TEST_RUNNER_SHOTS="$folder" limit 1500 xcodebuild test-without-building $project -destination "id=$D" "${only[@]}" CODE_SIGNING_ALLOWED=NO > test.log 2>&1
   grep -E "error: |Executed [0-9]+ test|TEST EXECUTE|passed \(|failed \(" test.log | sort -u | head -40 >> "$out/result.txt"
   for report in $(find ~/Library/Logs/DiagnosticReports -name 'Curator*.ips' -newer "$out/sha.txt" 2>/dev/null | head -2); do
@@ -107,7 +107,7 @@ while :; do
       vision
       taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testTheFreePlanStopsAtThree && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
-      duo "$out/shots/duo" || passed=""
+      [ -n "$passed" ] && { duo "$out/shots/duo" || passed=""; }
     fi
     if [ -n "$passed" ] && echo "$message" | grep -qF "[store]"; then
       mkdir -p "$RUNNER_TEMP/store/APP_IPHONE_DUO"; n=0

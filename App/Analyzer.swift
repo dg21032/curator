@@ -8,9 +8,9 @@ import Vision
 /// Measures one photo: color and edit with Curator's own code, the rest with the models built into iOS.
 enum Analyzer {
     static let log = Logger(subsystem: "com.dg21032.curator", category: "measure")
-    // Waiting on the library and on Vision blocks a thread. Swift's own threads are few and shared, and blocking them all
+    // Vision blocks its thread while it works. Swift's own threads are few and shared, and blocking them all
     // stops everything, so this work has queues of its own.
-    private static let thumbnails = DispatchQueue(label: "thumbnails", qos: .userInitiated, attributes: .concurrent)
+    private static let reading = DispatchQueue(label: "colors", qos: .userInitiated, attributes: .concurrent)
     private static let models = DispatchQueue(label: "models", qos: .userInitiated, attributes: .concurrent)
 
     private static func on<T>(_ queue: DispatchQueue, _ work: @escaping () -> T) async -> T {
@@ -20,8 +20,9 @@ enum Analyzer {
     // MARK: Color and edit
 
     static func look(_ id: String, _ asset: PHAsset?, old: PhotoTraits?) async -> PhotoTraits? {
-        await on(thumbnails) {
-            guard let asset = asset ?? Library.asset(id), let image = Library.tiny(asset), let colors = pixels(image) else { return nil }
+        guard let asset = asset ?? Library.asset(id), let image = await Library.tiny(asset) else { return nil }
+        return await on(reading) {
+            guard let colors = pixels(image) else { return nil }
             let new = PhotoTraits(look: colors, id: id, date: asset.creationDate, aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)), modified: asset.modificationDate)
             guard var old else { return new }
             old.lookAgain(new)
