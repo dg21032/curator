@@ -64,6 +64,9 @@ final class CuratorUITests: XCTestCase {
     func testASetFromStartToFinish() {
         start("pro")
         shot("1-empty", after: 3)
+        if app.buttons["gotIt"].exists { app.buttons["gotIt"].tap() }
+        tab("Sets")
+        shot("1-no-sets")
         app.buttons["makeSet"].tap()
         shot("2-new-set")
         app.buttons["Cancel"].tap()
@@ -179,6 +182,9 @@ final class CuratorUITests: XCTestCase {
         // Choosing posts needs Apple's picker, so the plan is checked with a feed that's already there.
         tab("Profile")
         shot("9-settings")
+        app.buttons["how"].tap()
+        need(app.staticTexts["Try another"], "the instructions")
+        shot("9-how")
     }
 
     /// Browse shows what Photos knows, and a set made from an album only has photos from it.
@@ -186,7 +192,7 @@ final class CuratorUITests: XCTestCase {
         start("pro")
         tab("Browse")
         let album = app.descendants(matching: .any).matching(identifier: "gallery").matching(NSPredicate(format: "label CONTAINS 'Studio'")).firstMatch
-        for _ in 0..<5 where !(album.waitForExistence(timeout: 5) && album.isHittable) {
+        for _ in 0..<12 where !(album.waitForExistence(timeout: 5) && album.isHittable) {
             let page = app.scrollViews.firstMatch
             page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)))
         }
@@ -197,7 +203,24 @@ final class CuratorUITests: XCTestCase {
         let make = app.buttons["makeFromThis"]
         XCTAssertTrue(make.waitForExistence(timeout: 15))
         shot("11-album", after: 3)
+        // Photos that are tapped end up in the set.
+        let picks = app.descendants(matching: .any).matching(identifier: "pick")
+        picks.element(boundBy: 0).tap(); picks.element(boundBy: 3).tap(); picks.element(boundBy: 6).tap()
+        need(app.buttons["Make a set around these 3"], "the button for three photos")
+        shot("11-album-picks")
+        app.buttons["onlyThese"].tap()
+        need(app.buttons["export"], "a set of just those", timeout: 30)
+        let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-'"))
+        XCTAssertEqual(tiles.count, 3)
+        back()
+        tab("Browse")
+        // One tap is enough, too.
+        need(make, "the album again")
         make.tap()
+        need(app.buttons["export"], "a set from the album in one tap", timeout: 60)
+        back()
+        tab("Browse")
+        app.buttons["moreOptions"].tap()
         XCTAssertTrue(app.buttons["findSet"].waitForExistence(timeout: 10))
         need(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Studio, 10' OR value CONTAINS 'Studio, 10'")).firstMatch, "where the photos come from")
         app.buttons["findSet"].tap()

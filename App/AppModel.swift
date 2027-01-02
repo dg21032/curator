@@ -56,6 +56,8 @@ struct Saved: Codable {
     var readyWeek: Int?
     /// What was suggested before, newest last, so others really are others.
     var shown: [[String]] = []
+    /// The steps at the top of Browse were read and closed.
+    var knowsHow: Bool?
     /// What all posts should feel like. Nil until somebody was asked.
     var vibe: Vibe?
 
@@ -78,6 +80,7 @@ struct Saved: Codable {
         ready = ((try? c.decodeIfPresent([Maybe].self, forKey: .ready)) ?? []).compactMap(\.set)
         vibe = try? c.decodeIfPresent(Vibe.self, forKey: .vibe)
         shown = (try? c.decodeIfPresent([[String]].self, forKey: .shown)) ?? []
+        knowsHow = try? c.decodeIfPresent(Bool.self, forKey: .knowsHow)
         readyWeek = try? c.decodeIfPresent(Int.self, forKey: .readyWeek)
     }
 }
@@ -90,7 +93,7 @@ final class AppModel {
 
     let pro = ProStore()
     private(set) var access = Access.unknown
-    var tab = Page.sets
+    var tab = Page.browse
     var path: [UUID] = []
     var browsing: [Gallery] = []
     var paywall: ProReason?
@@ -183,6 +186,7 @@ final class AppModel {
         if page == "feed" { saved.feed = Array(scanner.order.prefix(6)); tab = .feed }
         if page == "browse" || page == "gallery" { tab = .browse }
         if page == "feed" { saved.plan = saved.sets.prefix(4).map(\.id) }
+        if page == "set" || page == "sets" { tab = .sets }
         if page == "set", let first = saved.sets.last { path = [first.id] }
     }
     #endif
@@ -298,11 +302,36 @@ final class AppModel {
         return set
     }
 
+    /// A set of exactly these, in the order that suits them.
+    func gather(_ ids: [String], from source: [String]?, lens: Lens) async -> PhotoSet? {
+        let ids = Array(ids.filter { Library.asset($0) != nil }.prefix(20))
+        guard ids.count >= SetBuilder.smallest else { return nil }
+        await scanner.prepare(ids, seconds: 5)
+        await scanner.detail(ids)
+        if Task.isCancelled { return nil }
+        let known = ids.compactMap { traits[$0] }
+        var set = PhotoSet(title: autoTitle(ids, lens), lens: lens, photos: ids, match: SetBuilder(photos: known).match(of: ids), isCounted: false)
+        reorder(&set) { lens == .story ? $0.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } : Sequencer.order($0) }
+        set.seeds = Array(ids.prefix(3))
+        set.source = source.map { Array($0.prefix(3000)) }
+        saved.sets.insert(set, at: 0)
+        save()
+        return set
+    }
+
+    /// The name a set gets by itself.
+    func autoTitle(_ ids: [String], _ lens: Lens) -> String {
+        let title = Words.title(for: ids.compactMap { traits[$0] }, lens: lens)
+        return lens == .story ? place(of: ids).map { "\($0), \(title)" } ?? title : title
+    }
+
     /// Other photos for the same request. Nil when nothing really different is left.
     func another(like set: PhotoSet, besides tried: [Set<String>]) async -> PhotoSet? {
+        let seeds = (set.seeds ?? []).filter { !saved.never.contains($0) && Library.asset($0) != nil }
         let words = set.wish ?? "", count = max(set.photos.count, SetBuilder.smallest)
         for anyway in words.isEmpty ? [false] : [false, true] {
-            guard let new = await makeSet(lens: set.lens, count: count, format: set.format, seeds: set.seeds ?? [], source: set.source, wish: words, fitVibe: set.fitsVibe == true, anyway: anyway, besides: tried, keeps: false) else { continue }
+            if Task.isCancelled { return nil }
+            guard let new = await makeSet(lens: set.lens, count: count, format: set.format, seeds: seeds, source: set.source, wish: words, fitVibe: set.fitsVibe == true, anyway: anyway, besides: tried, keeps: false) else { continue }
             let ids = Set(new.photos), old = tried + [Set(set.photos)]
             if old.allSatisfy({ Double($0.intersection(ids).count) < 0.8 * Double(ids.count) }) { return new }
         }
@@ -310,9 +339,7 @@ final class AppModel {
     }
 
     private func make(_ built: BuiltSet, lens: Lens, format: Format) -> PhotoSet {
-        var set = PhotoSet(title: Words.title(for: built.ids.compactMap { traits[$0] }, lens: lens), lens: lens, photos: built.ids, match: built.match, format: format, isCounted: false)
-        if lens == .story, let place = place(of: built.ids) { set.title = "\(place), \(set.title)" }
-        return set
+        PhotoSet(title: autoTitle(built.ids, lens), lens: lens, photos: built.ids, match: built.match, format: format, isCounted: false)
     }
 
     /// The town or country most of these are from.
@@ -425,7 +452,7 @@ final class AppModel {
         await refill(week)
         // Too little was known, so it tries again once everything has been looked at.
         guard saved.readyWeek != week else { return }
-        while !scanner.isDone { try? await Task.sleep(for: .seconds(2)) }
+        while !scanner.isDone { try? await Task.sleep(for: .seconds(2)); if Task.isCancelled { return } }
         await refill(week)
     }
 
@@ -478,6 +505,7 @@ final class AppModel {
         saved.ready.removeAll { $0.id == set.id }
         if self.set(set.id) == nil { saved.sets.insert(set, at: 0) }
         save()
+        tab = .sets
         path = [set.id]
     }
 
@@ -560,7 +588,9 @@ final class AppModel {
         guard let i = saved.sets.firstIndex(where: { $0.id == set.id }) else { return }
         var old = set
         // Undo is for the photos and the style. What was saved and posted stays true.
-        old.isCounted = saved.sets[i].isCounted
+        // Going back to photos that were paid for is free, and trying others doesn't make those free.
+        let now = Set(saved.sets[i].photos), isSame = now.intersection(old.photos).count * 2 >= min(now.count, old.photos.count)
+        if isSame { old.isCounted = saved.sets[i].isCounted }
         old.posted = saved.sets[i].posted
         old.caption = saved.sets[i].caption
         saved.sets[i] = old

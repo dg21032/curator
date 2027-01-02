@@ -35,10 +35,22 @@ struct RootView: View {
             case .unknown, .denied: WelcomeView()
             case .limited, .full:
                 TabView(selection: $model.tab) {
-                    Tab("Sets", systemImage: "square.stack", value: AppModel.Page.sets) { SetsView() }
                     Tab("Browse", systemImage: "photo.on.rectangle.angled", value: AppModel.Page.browse) { BrowseView() }
+                    Tab("Sets", systemImage: "square.stack", value: AppModel.Page.sets) { SetsView() }
                     Tab("Feed", systemImage: "square.grid.3x3", value: AppModel.Page.feed) { FeedView() }
                     Tab("Profile", systemImage: "person.crop.circle", value: AppModel.Page.settings) { SettingsView() }
+                }
+                .sheet(item: $model.request) { MakeSetView(words: $0.words).id($0.id) }
+                .onChange(of: Inbox.shared.words, initial: true) { _, new in
+                    guard let new else { return }
+                    model.paywall = nil
+                    Task {
+                        // A page that's still closing would swallow this one.
+                        if model.request != nil { model.request = nil }
+                        try? await Task.sleep(for: .seconds(0.7))
+                        Inbox.shared.words = nil
+                        model.request = .init(words: new)
+                    }
                 }
             }
         }

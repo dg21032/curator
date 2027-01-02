@@ -1,4 +1,7 @@
 New:
+- Browse is the first page now. Open a trip, a person, an album or All photos, tap the ones you like, and make a set around them. Or tap nothing and let Curator choose.
+- Ready for you moved to Browse. Sets holds your own, grouped into Working on, Planned and Posted.
+- Instructions: four steps on Browse, and the whole guide in Profile > How Curator works.
 - Show others (next to Ready for you) now looks through your whole library and brings up to five different sets. It remembers what it already showed.
 - Try another, in the editor: other photos for the same request, without starting over. Undo brings the last ones back.
 - Swap: tap a photo, tap Swap, tap the new one, and you see it big right away.

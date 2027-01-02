@@ -20,6 +20,7 @@ struct EditorView: View {
     @State private var isSaved = false
     /// What to do with the files after the question about Pro.
     @State private var asking: Way?
+    @State private var trying: Task<Void, Never>?
 
     struct Around: Identifiable { let id = UUID(); let ids: [String]; var lens = Lens.blend }
     struct Shared: Identifiable { let id = UUID(); let files: [URL] }
@@ -81,7 +82,7 @@ struct EditorView: View {
         .onChange(of: room) { state.drag = nil; state.live = nil }
         .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
         .onChange(of: state.tool) { state.isComparing = false; if let look = state.live { state.live = nil; edit { state.apply(look, to: &$0) } }; state.isSelecting = false; state.isChoosingSource = false; state.isAdding = false; state.isZoomed = false; if state.tool != .style { state.picks = [] }; if state.tool != .songs { state.songs.stop() } }
-        .onDisappear { state.songs.stop() }
+        .onDisappear { state.songs.stop(); trying?.cancel() }
         .sheet(item: $around) { MakeSetView(seeds: $0.ids, lens: $0.lens) }
         .sheet(item: $sharing) { ShareSheet(files: $0.files) { model.exported(id) } }
         .confirmationDialog("Delete this set?", isPresented: $isDeleting, titleVisibility: .visible) { Button("Delete set", role: .destructive) { model.delete(id) } } message: { Text("Your photos stay in your library.") }
@@ -165,18 +166,20 @@ struct EditorView: View {
         Button {
             guard !state.isTrying else { return }
             state.isTrying = true
-            Task {
+            trying = Task {
                 defer { state.isTrying = false }
                 guard let now = model.set(id) else { return }
                 state.tried.append(Set(now.photos))
                 let new = await model.another(like: now, besides: state.tried)
+                guard !Task.isCancelled else { return }
                 guard let new, model.set(id)?.photos == now.photos else {
                     if new == nil { state.say("Nothing else fits as well") }
                     return
                 }
                 withAnimation(.snappy) { edit { set in
                     set.photos = new.photos
-                    if set.wish == nil, set.title == now.title { set.title = new.title }
+                    if set.title == model.autoTitle(now.photos, now.lens) { set.title = new.title } // a name somebody gave stays
+                    if set.isCounted != false { set.isCounted = false } // different photos
                     set.looks = nil; set.frames = nil; set.lead = nil
                 } }
                 state.picks = []; state.selected = nil
@@ -187,7 +190,7 @@ struct EditorView: View {
             else { Label(state.isTrying ? "Looking" : "Try another", systemImage: "arrow.clockwise").frame(maxWidth: .infinity) }
         }
         .buttonStyle(MaybeKit(isPlain: isPlain))
-        .disabled(state.isTrying)
+        .disabled(state.isTrying || set.posted != nil)
         .accessibilityIdentifier("tryAnother")
     }
 

@@ -18,16 +18,11 @@ struct SetsView: View {
         NavigationStack(path: $model.path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if model.scanner.isScanning { ReadingLine() }
-                    vibe
-                    if !model.saved.ready.isEmpty { ready }
-                    if model.saved.sets.isEmpty, model.saved.ready.isEmpty { empty }
-                    if !model.saved.sets.isEmpty, !model.saved.ready.isEmpty { Text("Yours").font(.wallSmall).padding(.horizontal, 20).accessibilityAddTraits(.isHeader) }
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
-                        ForEach(model.saved.sets) { set in
-                            NavigationLink(value: set.id) { SetCard(set: set) }.buttonStyle(.plain)
-                        }
-                    }
+                    if model.saved.sets.isEmpty { empty }
+                    let plan = Set(model.saved.plan), all = model.saved.sets
+                    group("Working on", all.filter { $0.posted == nil && !plan.contains($0.id) })
+                    group("Planned", model.planned.reversed())
+                    group("Posted", all.filter { $0.posted != nil })
                 }
                 .padding(.vertical, 12)
             }
@@ -37,65 +32,17 @@ struct SetsView: View {
             .navigationDestination(for: UUID.self) { EditorView(id: $0).id($0) }
             .safeAreaInset(edge: .bottom) { bar }
         }
-        .sheet(item: $model.request) { MakeSetView(words: $0.words).id($0.id) }
-        .onChange(of: Inbox.shared.words, initial: true) { _, new in
-            guard let new else { return }
-            model.paywall = nil
-            model.tab = .sets
-            Task {
-                // A page that's still closing would swallow this one.
-                if model.request != nil { model.request = nil }
-                try? await Task.sleep(for: .seconds(0.7))
-                Inbox.shared.words = nil
-                model.request = .init(words: new)
-            }
-        }
     }
 
-    /// The feeling everything leans toward, one tap away.
-    private var vibe: some View {
-        Button { model.isAskingVibe = true } label: {
-            HStack(spacing: 10) {
-                Image(systemName: model.vibe?.feelings.first?.symbol ?? "sparkles").font(.title3)
-                Text(model.vibe.map { "Your vibe: \($0.title)" } ?? "Set your vibe").font(.body.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                Text(model.vibe == nil ? "Choose" : "Change").font(.subheadline)
-            }
-            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 52)
-            .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 4)).contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 20)
-        .frame(width: room.isWide ? room.middle : nil)
-        .accessibilityIdentifier("vibeCard")
-    }
-
-    /// Sets nobody asked for, so there's something to look at from the first minute.
-    private var ready: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Ready for you").font(.wallSmall).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if model.isGettingReady { ProgressView().frame(minHeight: 44) } else { Button("Show others", systemImage: "arrow.clockwise") { model.newReady() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("others") }
-            }
-            .padding(.horizontal, 20)
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(model.saved.ready) { set in
-                        Button { model.keep(set) } label: { SetCard(set: set, inset: 0, id: "ready") }
-                            .buttonStyle(.plain)
-                            .frame(width: min(300, max(0, (room.isWide ? room.middle : room.width) - 56)))
-                            .contextMenu { Button("Not this one", systemImage: "xmark") { withAnimation { model.turnDown(set) } } }
-                            .accessibilityAction(named: "Not this one") { model.turnDown(set) }
-                    }
+    @ViewBuilder
+    private func group(_ title: String, _ sets: [PhotoSet]) -> some View {
+        if !sets.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                if sets.count < model.saved.sets.count { Text(title).font(.wallSmall).padding(.horizontal, 20).accessibilityAddTraits(.isHeader) }
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
+                    ForEach(sets) { set in NavigationLink(value: set.id) { SetCard(set: set) }.buttonStyle(.plain) }
                 }
-                .scrollTargetLayout()
-                .padding(.horizontal, 20)
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollIndicators(.hidden)
-            .opacity(model.isGettingReady ? 0.4 : 1)
-            .id(model.saved.readyKey) // others start at the first one
         }
     }
 
@@ -109,9 +56,9 @@ struct SetsView: View {
                 Text("Curator needs at least \(SetBuilder.smallest) photos it's allowed to see.").foregroundStyle(Color.quiet)
                 if model.access == .limited { Button("Add more photos") { Library.askForMore() }.buttonStyle(BigButton()) }
             } else {
-                Text("Make your first set").font(.wall)
-                Text(model.isReady ? "Say what you're after, or start from a photo. A few sets are on their way by themselves, too."
-                     : "Curator is looking at your newest photos first. You can start in a moment.").foregroundStyle(Color.quiet)
+                Text("Your sets go here").font(.wall)
+                Text("Pick some photos in Browse, and Curator finds what goes with them. Then you can change, plan and export the set here.").foregroundStyle(Color.quiet)
+                Button("Browse your photos") { model.tab = .browse }.buttonStyle(.bordered).fontWeight(.medium)
             }
         }
         .padding(.horizontal, 20)
@@ -138,7 +85,7 @@ struct SetsView: View {
     }
 }
 
-private struct ReadingLine: View {
+struct ReadingLine: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {

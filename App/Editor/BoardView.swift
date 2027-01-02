@@ -241,10 +241,11 @@ struct SparesView: View {
         let new = ids.filter { Library.asset($0) != nil && !set.photos.contains($0) }
         if new.count < ids.count { state.say(new.isEmpty ? "Already in the set, or not shared with Curator" : "Some weren't added") }
         guard !new.isEmpty else { return }
+        let target = state.isOpen ? state.selected : nil
         Task {
             state.say("Reading \(new.count == 1 ? "the photo" : "the photos")")
             await model.scanner.prepare(new, seconds: 5)
-            if state.isOpen { swap(new[0]); return }
+            if let target { if state.isOpen, state.selected == target { swap(new[0]) }; return }
             withAnimation(.snappy) { edit { set in set.photos = Array((set.photos + new.filter { !set.photos.contains($0) }).prefix(20)) } }
         }
     }

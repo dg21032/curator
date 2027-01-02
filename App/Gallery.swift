@@ -4,7 +4,7 @@ import SwiftUI
 
 /// A group of photos that Photos already has, or that Curator worked out from dates, places or faces.
 struct Gallery: Identifiable, Hashable {
-    enum Source: Hashable { case album(String), rated, ids([String]), person(String) }
+    enum Source: Hashable { case all, album(String), rated, ids([String]), person(String) }
     var id: String
     var title: String
     var count: Int
@@ -53,6 +53,7 @@ extension Library {
         switch source {
         case .ids(let ids): return ids
         case .rated: return topRated()
+        case .all: return photos().map(\.localIdentifier)
         case .person: return []
         case .album(let id):
             guard let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return [] }
@@ -151,15 +152,21 @@ struct BrowseView: View {
         NavigationStack(path: $model.browsing) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
-                    section("Favorites and kinds", kinds)
-                    if People.isSupported { peopleSection }
+                    if model.saved.knowsHow != true { how }
+                    if model.scanner.isScanning { ReadingLine() }
+                    describe
+                    vibe
+                    if !model.saved.ready.isEmpty { ready }
+                    section("Start from your photos", everything + kinds)
                     section("Trips", trips)
+                    if People.isSupported { peopleSection }
                     section("Places", countries)
                     section("Albums", albums)
-                    if isLoaded, kinds.isEmpty, trips.isEmpty, albums.isEmpty {
+                    if isLoaded, !model.scanner.isScanning, model.scanner.hasListed, model.scanner.total < SetBuilder.smallest {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Nothing to browse yet").font(.wall)
-                            Text("Favorites and albums you make in Photos show up here, and so do trips.").foregroundStyle(Color.quiet)
+                            Text(model.scanner.total == 0 ? "No photos yet" : "A few more photos").font(.wall)
+                            Text("Curator needs at least \(SetBuilder.smallest) photos it's allowed to see.").foregroundStyle(Color.quiet)
+                            if model.access == .limited { Button("Add more photos") { Library.askForMore() }.buttonStyle(BigButton()) }
                         }
                         .padding(.horizontal, 20)
                         .frame(width: room.isWide ? room.middle : nil, alignment: .leading)
@@ -173,6 +180,93 @@ struct BrowseView: View {
             .navigationDestination(for: Gallery.self) { GalleryView(gallery: $0) }
         }
         .task(id: [model.scanner.total, model.scanner.spots.count]) { await load() }
+    }
+
+    /// The way in when nothing else fits: the whole library, newest first.
+    private var everything: [Gallery] {
+        model.scanner.order.first.map { [Gallery(id: "all", title: "All photos", count: model.scanner.total, cover: $0, source: .all)] } ?? []
+    }
+
+    private var how: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("How it works").font(.wallSmall).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Got it") { withAnimation(.snappy) { model.saved.knowsHow = true }; model.save() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("gotIt")
+            }
+            HowSteps()
+        }
+        .padding(16)
+        .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 4))
+        .padding(.horizontal, 20)
+        .frame(width: room.isWide ? room.middle : nil)
+    }
+
+    private var describe: some View {
+        Button { model.request = .init() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                Text("Describe a set, like “dog in the snow”").lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 52)
+            .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.ink.opacity(0.35)) }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.isReady)
+        .opacity(model.isReady ? 1 : 0.5)
+        .padding(.horizontal, 20)
+        .frame(width: room.isWide ? room.middle : nil)
+        .accessibilityLabel("Make a set from words")
+        .accessibilityIdentifier("makeSet")
+    }
+
+    /// The feeling everything leans toward, one tap away.
+    private var vibe: some View {
+        Button { model.isAskingVibe = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: model.vibe?.feelings.first?.symbol ?? "sparkles").font(.title3)
+                Text(model.vibe.map { "Your vibe: \($0.title)" } ?? "Set your vibe").font(.body.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Text(model.vibe == nil ? "Choose" : "Change").font(.subheadline)
+            }
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 52)
+            .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 4)).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .frame(width: room.isWide ? room.middle : nil)
+        .accessibilityIdentifier("vibeCard")
+    }
+
+    /// Sets nobody asked for, so there's something to look at from the first minute.
+    private var ready: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Ready for you").font(.wallSmall).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if model.isGettingReady { ProgressView().frame(minHeight: 44) } else { Button("Show others", systemImage: "arrow.clockwise") { model.newReady() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("others") }
+            }
+            .padding(.horizontal, 20)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(model.saved.ready) { set in
+                        Button { model.keep(set) } label: { SetCard(set: set, inset: 0, id: "ready") }
+                            .buttonStyle(.plain)
+                            .frame(width: min(300, max(0, (room.isWide ? room.middle : room.width) - 56)))
+                            .contextMenu { Button("Not this one", systemImage: "xmark") { withAnimation { model.turnDown(set) } } }
+                            .accessibilityAction(named: "Not this one") { model.turnDown(set) }
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 20)
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+            .opacity(model.isGettingReady ? 0.4 : 1)
+            .id(model.saved.readyKey) // others start at the first one
+        }
     }
 
     private func load() async {
@@ -282,6 +376,9 @@ struct GalleryView: View {
     @State private var ids: [String]?
     @State private var room = Room()
     @State private var isChoosing = false
+    @State private var picks: [String] = []
+    @State private var making: Task<Void, Never>?
+    @State private var failure: String?
     @State private var isNaming = false
     @State private var name = ""
 
@@ -289,13 +386,51 @@ struct GalleryView: View {
         guard case .person(let id) = gallery.source else { return nil }
         return People.shared.people.first { $0.id == id }
     }
+    private var isSmall: Bool { (ids?.count ?? .max) < SetBuilder.smallest }
+    private var lens: Lens { gallery.id.hasPrefix("trip") ? .story : .blend }
+    /// Nil for the whole library.
+    private var source: [String]? { gallery.source == .all ? nil : ids }
+
+    private func toggle(_ id: String) {
+        failure = nil
+        if let at = picks.firstIndex(of: id) { picks.remove(at: at) } else if picks.count < 20 { picks.append(id) } else { failure = "20 is the most for one set." }
+    }
+
+    /// Straight to a set, with what usually works. Everything can still be changed there.
+    private func make(only: Bool) {
+        guard making == nil else { return }
+        failure = nil
+        making = Task {
+            defer { making = nil }
+            let set = only ? await model.gather(picks, from: source, lens: lens)
+                : await model.makeSet(lens: lens, count: lens == .story ? 10 : 8, format: .portrait, seeds: picks, source: source)
+            guard !Task.isCancelled else { return }
+            guard let set else { failure = model.notFound ?? "That didn't make a set. Try other photos."; return }
+            picks = []
+            model.tab = .sets
+            model.path = [set.id]
+        }
+    }
+
     private var title: String { person.map { $0.name ?? "No name" } ?? gallery.title }
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: room.columns(narrow: 3, perSide: 3, spacing: 2, margin: 0), alignment: .leading, spacing: 2) {
                 ForEach(ids ?? [], id: \.self) { id in
+                    let at = picks.firstIndex(of: id)
                     Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: id, side: 300) }.clipped()
+                        .overlay { if at != nil { Rectangle().strokeBorder(Color.ink, lineWidth: 3) } }
+                        .overlay(alignment: .topTrailing) {
+                            if let at { Text("\(at + 1)").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(Color.paper).frame(minWidth: 26, minHeight: 26).background(Color.ink, in: .circle).padding(6) }
+                        }
+                        .contentShape(.rect)
+                        .onTapGesture { toggle(id) }
+                        .contextMenu {
+                            Button(at == nil ? "Choose" : "Don't choose", systemImage: "checkmark.circle") { toggle(id) }
+                        } preview: { Photo(id: id, side: 1200).frame(width: 340, height: 440) }
+                        .accessibilityAddTraits(at == nil ? .isButton : [.isButton, .isSelected])
+                        .accessibilityIdentifier("pick")
                 }
             }
             if ids?.isEmpty == true { ContentUnavailableView("No photos", systemImage: "photo") }
@@ -311,15 +446,33 @@ struct GalleryView: View {
         }
         .safeAreaInset(edge: .bottom) {
             SplitBar(room: room) {
-                Text((ids?.count ?? .max) < SetBuilder.smallest ? "A set needs at least \(SetBuilder.smallest) photos." : "\((ids?.count ?? gallery.count).formatted()) photos")
+                Text(failure ?? (isSmall ? "A set needs at least \(SetBuilder.smallest) photos."
+                    : picks.isEmpty ? "Tap the photos you want in it, or let Curator choose." : picks.count > 6 ? "More than 6 are used just as they are." : "\(picks.count) chosen. Curator adds photos that go with them."))
+                    .fixedSize(horizontal: false, vertical: true)
             } button: {
-                Button("Make a set from this") { isChoosing = true }
+                VStack(spacing: 8) {
+                    Button { make(only: picks.count > 6) } label: {
+                        if making != nil { ProgressView().tint(Color.paper) }
+                        else { Text(picks.isEmpty ? "Make a set from this" : picks.count > 6 ? "Make a set of these \(picks.count)" : "Make a set around \(picks.count == 1 ? "this" : "these \(picks.count)")") }
+                    }
                     .buttonStyle(BigButton())
-                    .disabled((ids?.count ?? 0) < SetBuilder.smallest)
+                    .disabled(isSmall || ids == nil)
+                    .allowsHitTesting(making == nil)
                     .accessibilityIdentifier("makeFromThis")
+                    HStack {
+                        if !picks.isEmpty { Button("Clear") { picks = [] } }
+                        Spacer()
+                        if (SetBuilder.smallest...6).contains(picks.count) { Button("Only these") { make(only: true) }.accessibilityIdentifier("onlyThese"); Spacer() }
+                        Button("More options") { isChoosing = true }.accessibilityIdentifier("moreOptions")
+                    }
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.ink).frame(minHeight: 44)
+                    .disabled(isSmall || ids == nil || making != nil)
+                }
             }
         }
-        .sheet(isPresented: $isChoosing) { MakeSetView(lens: gallery.id.hasPrefix("trip") ? .story : .blend, from: title, source: ids ?? []) }
+        .onDisappear { making?.cancel() }
+        .sensoryFeedback(.selection, trigger: picks.count)
+        .sheet(isPresented: $isChoosing) { MakeSetView(seeds: Array(picks.prefix(6)), lens: lens, from: title, source: source) }
         .alert("Name this person", isPresented: $isNaming) {
             TextField("Name", text: $name)
             Button("Save") { if let person { People.shared.rename(person, to: name) } }
@@ -330,7 +483,7 @@ struct GalleryView: View {
             let found: [String]
             if let person { found = person.photos } else { found = await Task.detached { Library.ids(in: source) }.value }
             ids = found
-            model.scanner.prioritize(found)
+            if gallery.source != .all { model.scanner.prioritize(found) }
         }
     }
 }

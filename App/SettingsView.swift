@@ -32,6 +32,7 @@ struct SettingsView: View {
                     }
                     .accessibilityIdentifier("vibe")
                 } header: { Text("Vibe") }
+                Section { NavigationLink { HowView() } label: { Label("How Curator works", systemImage: "questionmark.circle") }.accessibilityIdentifier("how") }
                 Section("Plan") {
                     if pro.isPro {
                         LabeledContent("Curator Pro", value: "On")
