@@ -175,7 +175,7 @@ public struct SetBuilder: Sendable {
             var total: Float = 0
             for r in rest { total += Similarity.score(p, r, lens: lens) }
             // A swap can be a little looser than the set itself, but it still has to belong.
-            guard total / Float(rest.count) > Self.floor(lens) * 0.7 else { continue }
+            guard total / Float(rest.count) > Self.floor(lens) * 0.85 else { continue }
             found.append((photo: p, score: total / Float(rest.count) + 0.1 * p.quality))
         }
         found.sort { $0.score > $1.score }

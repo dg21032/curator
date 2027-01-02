@@ -158,7 +158,7 @@ struct SparesView: View {
                         .accessibilityIdentifier("spare")
                 }
             }
-            .frame(minHeight: 60, alignment: .top)
+            .frame(minHeight: free.isEmpty && !state.isLooking ? 0 : 60, alignment: .top)
         }
         .onChange(of: isTouching) { _, on in if !on { Task { @MainActor in try? await Task.sleep(for: .seconds(0.1)); if !isTouching, state.drag?.isSpare == true { state.drag = nil } } } }
         .overlay { if isLeaving { Rectangle().strokeBorder(Kit.alert.opacity(canLeave ? 1 : 0.4), lineWidth: 1).padding(-8) } }

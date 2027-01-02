@@ -83,8 +83,8 @@ public enum Words {
     /// Why a set holds together, in words.
     public static func reason(_ match: SetMatch, lens: Lens) -> String {
         if lens == .story { return "In the order it happened" }
-        let color = match.color > 0.55, edit = match.edit > 0.6
-        if color && edit { return "Same colors, same edit" }
+        let color = match.color > 0.66, edit = match.edit > 0.72
+        if color && edit { return "Close in color and edit" }
         if color { return "Held together by color" }
         if edit { return "Held together by the edit" }
         return lens == .subject ? "Same subject, looks vary" : lens == .moment ? "Same time, looks vary" : "A loose match"

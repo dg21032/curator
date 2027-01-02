@@ -239,6 +239,7 @@ struct EditorView: View {
                 .padding(.leading, 8).padding(.trailing, 12)
                 .accessibilityIdentifier("export")
             }
+            .padding(.leading, 8)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .background(Kit.stage)
