@@ -6,7 +6,13 @@ SETS
 • Best match, Color, Edit, Subject or Moment
 • 3 to 20 photos
 • Start from one photo and find the rest
+• Or describe it: “moody beach at sunset”, “green film look, last summer”
 • Burst duplicates, screenshots and receipts are skipped
+
+BROWSE
+• Favorites, star ratings, albums and trips
+• People, grouped on your iPhone (iOS 27)
+• Make a set from any of them
 
 MAKE IT YOURS
 • Swap any photo for the next best match
