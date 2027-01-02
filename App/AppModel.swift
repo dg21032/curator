@@ -172,7 +172,7 @@ final class AppModel {
             set.title = words.prefix(1).uppercased() + words.dropFirst().prefix(48)
         }
         saved.sets.insert(set, at: 0)
-        if !pro.isPro {
+        if !pro.isPro, !built.isRepeat {
             weekly.use()
             Keychain.save(weekly, "weekly")
         }

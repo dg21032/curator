@@ -91,7 +91,10 @@ final class CuratorUITests: XCTestCase {
         start("pro")
         tab("Browse")
         let album = app.descendants(matching: .any).matching(identifier: "gallery").matching(NSPredicate(format: "label CONTAINS 'Studio'")).firstMatch
-        for _ in 0..<5 where !(album.waitForExistence(timeout: 5) && album.isHittable) { app.swipeUp() }
+        for _ in 0..<5 where !(album.waitForExistence(timeout: 5) && album.isHittable) {
+            let page = app.scrollViews.firstMatch
+            page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)))
+        }
         need(album, "the Studio album")
         shot("10-browse")
         XCTAssertTrue(app.staticTexts["Trips"].exists || app.staticTexts["Albums"].exists)

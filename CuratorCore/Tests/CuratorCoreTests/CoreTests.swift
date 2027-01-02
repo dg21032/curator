@@ -323,6 +323,11 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(set("blue")!.ids.allSatisfy { $0.hasPrefix("cool") })
         XCTAssertTrue(set("warm orange")!.ids.allSatisfy { $0.hasPrefix("warm") })
         XCTAssertTrue(set("black and white architecture")!.ids.allSatisfy { $0.hasPrefix("mono") })
+        // Asking again still works, and says so, so it isn't counted.
+        let w = wish("black and white"), scores = Dictionary(uniqueKeysWithValues: all.map { ($0.id, w.score($0, meanings: [:]) ?? 0) })
+        let first = Set(all.map(\.id).filter { $0.hasPrefix("mono") })
+        let second = SetBuilder(photos: all).build(SetRequest(lens: .blend, count: 10, earlier: [first], wished: scores))
+        XCTAssertEqual(second?.isRepeat, true)
         XCTAssertNil(set("giraffes"))
         XCTAssertNil(set("blue in 1999"))
     }

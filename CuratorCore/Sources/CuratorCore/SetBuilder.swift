@@ -55,6 +55,8 @@ public struct SetMatch: Codable, Hashable, Sendable {
 public struct BuiltSet: Sendable {
     public var ids: [String]
     public var match: SetMatch
+    /// Nearly the same photos as a set made before. Only when there was nothing newer that fits.
+    public var isRepeat = false
 }
 
 public enum Similarity {
@@ -111,6 +113,7 @@ public struct SetBuilder: Sendable {
         }
         guard pool.count >= Self.smallest else { return nil }
         var best: (ids: [PhotoTraits], score: Float)?
+        var again: (ids: [PhotoTraits], score: Float)?
         for start in seeds(pool, request: request) {
             guard let set = grow(from: start, pool: pool.filter { $0.id != start.id }, request: request) else { continue }
             let ids = Set(set.map(\.id))
@@ -125,9 +128,16 @@ public struct SetBuilder: Sendable {
                 score += 0.8 * fits
             }
             if !request.wished.isEmpty { score += 1.5 * set.reduce(Float(0)) { $0 + (request.wished[$1.id] ?? 0) } / size }
-            if overlap < 0.8, score > (best?.score ?? -.infinity) { best = (set, score) }
+            if overlap < 0.8 {
+                if score > (best?.score ?? -.infinity) { best = (set, score) }
+            } else if score > (again?.score ?? -.infinity) { again = (set, score) }
         }
-        return best.map { finish($0.ids) }
+        if let best { return finish(best.ids) }
+        // Somebody who asks for something in particular gets it, even a second time.
+        guard let again, !request.wished.isEmpty || pool.count < 40 else { return nil }
+        var set = finish(again.ids)
+        set.isRepeat = true
+        return set
     }
 
     /// Photos that could take the place of one in a set, best first.
