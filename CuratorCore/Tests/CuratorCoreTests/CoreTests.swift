@@ -441,6 +441,8 @@ final class CoreTests: XCTestCase {
         var labeled = plain
         labeled.labels = ["dog"]
         XCTAssertGreaterThan(w.score(labeled, match: Wish.match(0.06), meanings: ["dog": ["dog": 1]])!, 0.8)
+    }
+
     // MARK: Editing
 
     func testAPlainLookChangesNothingAndABigOneStaysInRange() {
