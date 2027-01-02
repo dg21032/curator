@@ -1,0 +1,21 @@
+name: Model
+# Measures the model that matches words to photos, converts it to Core ML, and saves it on the `model` branch. No Mac.
+on:
+  push: { paths: [tools/model/**, .github/workflows/model.yml] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: model, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -q torch==2.5.0 --index-url https://download.pytorch.org/whl/cpu && pip install -q "transformers==4.46.3" "numpy<2" pillow coremltools==8.1 scikit-learn huggingface_hub
+      - run: git clone -q --depth 1 https://github.com/EliSchwartz/imagenet-sample-images images && ls images | wc -l
+      - run: python tools/model/build.py --convert
+      - run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git checkout -q --orphan model; git rm -rfq --cached .; git add -f out; git commit -qm "Converted model from ${GITHUB_SHA::7}"; git push -qf origin model
