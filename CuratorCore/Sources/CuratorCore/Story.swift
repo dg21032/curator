@@ -28,7 +28,10 @@ enum Story {
         let dated = pool.filter { $0.date != nil }
         guard let first = dated.compactMap(\.date).min(), let last = dated.compactMap(\.date).max() else { return nil }
         let share = max(last.timeIntervalSince(first) / Double(count), 600)
-        func worth(_ p: PhotoTraits) -> Float { 0.7 * p.quality + 0.8 * (wished[p.id] ?? 0) + 0.4 * (vibe[p.id] ?? 0) + (p.faces > 0 ? 0.05 : 0) }
+        func worth(_ p: PhotoTraits) -> Float {
+            let asked: Float = wished[p.id] ?? 0, felt: Float = vibe[p.id] ?? 0, people: Float = p.faces > 0 ? 0.05 : 0
+            return 0.7 * p.quality + 0.8 * asked + 0.4 * felt + people
+        }
         var set = seeds
         var rest = dated.filter { p in !set.contains { isRepeat($0, p) } }.map { p in
             (photo: p, like: set.map { Similarity.content($0, p) }.max() ?? 0, near: set.compactMap { $0.date.map { abs($0.timeIntervalSince(p.date!)) } }.min() ?? .infinity)

@@ -122,7 +122,7 @@ struct BoardView: View {
     }
 
     private func drop() {
-        guard let drag = state.drag else { return }
+        guard state.drag != nil else { return }
         withAnimation(.snappy(duration: 0.25)) {
             let order = state.shown(set.photos)
             state.drag = nil
