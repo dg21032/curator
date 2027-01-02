@@ -181,10 +181,13 @@ final class AppModel {
 
     // MARK: Sets
 
-    /// The whole library, and any photo that was picked by hand from outside it.
-    private func builder(with more: [String] = []) -> SetBuilder {
-        let all = scanner.photos(), known = more.isEmpty ? [] : Set(all.map(\.id))
-        return SetBuilder(photos: all + scanner.photos(more.filter { !known.contains($0) }))
+    /// The whole library, or some of it, and any photo that was picked by hand from outside it.
+    private func builder(_ ids: [String]? = nil, with more: [String] = []) async -> SetBuilder {
+        let shelf = scanner.shelf
+        return await Task.detached(priority: .userInitiated) {
+            let all = shelf.photos(ids), known = more.isEmpty ? [] : Set(all.map(\.id))
+            return SetBuilder(photos: all + shelf.photos(more.filter { !known.contains($0) }))
+        }.value
     }
 
     /// Posted photos don't come back, and neither do the ones someone turned down.
@@ -219,7 +222,8 @@ final class AppModel {
         let isLoose = wish.isLoose || anyway, hasSubject = !wish.subjects.isEmpty
         if !wish.isEmpty {
             let later = wish.needsPhrase && !scanner.isDone ? " Curator has looked closely at \(scanner.judged.formatted()) of \(scanner.total.formatted()) photos so far, so try again in a while." : ""
-            let fits = SetBuilder.fitting(scanner.photos(source).filter { !excluded.contains($0.id) }, wished, isLoose: isLoose, hasSubject: hasSubject).count
+            let shelf = scanner.shelf
+            let fits = await Task.detached { SetBuilder.fitting(shelf.photos(source).filter { !excluded.contains($0.id) }, wished, isLoose: isLoose, hasSubject: hasSubject).count }.value
             guard fits >= SetBuilder.smallest || (!wished.values.contains { $0 > 0.15 } ? false : hasSubject && !anyway) else {
                 if !wish.places.isEmpty, !(source ?? scanner.order).contains(where: { id in scanner.spots[id].map { spot in wish.places.contains { $0.contains(spot) } } ?? false }) {
                     notFound = "None of your photos say they were taken in \(wish.places.map(\.name).joined(separator: " or ")). \(scanner.spots.count.formatted()) of \(scanner.total.formatted()) have a location."
@@ -240,7 +244,7 @@ final class AppModel {
         request.hasSubject = hasSubject
         request.isWhole = source != nil || !wish.isEmpty
         let wanted = request
-        let builder = source.map { ids in SetBuilder(photos: scanner.photos(ids + seeds.filter { !ids.contains($0) })) } ?? self.builder(with: seeds)
+        let builder = await self.builder(source, with: seeds)
         let built = await Task.detached(priority: .userInitiated, operation: { builder.build(wanted) }).value
         if Task.isCancelled { return nil }
         guard let built else {
@@ -275,14 +279,24 @@ final class AppModel {
         return spots.count * 2 >= ids.count ? Atlas.shared.name(for: spots) : nil
     }
 
+    /// Kept for swaps, which ask the same question again after every change.
+    @ObservationIgnored private var kept: (text: String, judged: Int, total: Int, scores: [String: Float])?
+
+    private func scores(for text: String, _ wish: Wish) async -> [String: Float] {
+        if let kept, kept.text == text, kept.total == scanner.total, scanner.judged - kept.judged < max(200, kept.judged / 10) { return kept.scores }
+        let found = await wishes(wish, among: scanner.order, waits: false).scores
+        kept = (text, scanner.judged, scanner.total, found)
+        return found
+    }
+
     /// How well photos fit what was typed, and how many of them clearly show it.
-    private func wishes(_ wish: Wish, among ids: [String]) async -> (scores: [String: Float], sure: Int) {
+    private func wishes(_ wish: Wish, among ids: [String], waits: Bool = true) async -> (scores: [String: Float], sure: Int) {
         guard !wish.isEmpty else { return ([:], 0) }
         async let words = Task.detached { Meanings.of(wish.subjects + wish.ruledOut.flatMap { $0.split(separator: " ").map(String.init) }) }.value
         async let read = Task.detached { wish.needsPhrase ? Topic.phrase(wish.phrase) : nil }.value
         async let out = Task.detached { wish.ruledOut.compactMap { Topic.phrase($0) } }.value
         let (meanings, phrase, against) = await (words, read, out)
-        if wish.needsPhrase || !wish.ruledOut.isEmpty {
+        if waits, wish.needsPhrase || !wish.ruledOut.isEmpty {
             // What's in a photo is only known after the second pass, so the ones from the right time go first.
             let facts = wish.facts, known = traits, spots = scanner.spots
             let waiting = await Task.detached { ids.filter { id in known[id].map { !$0.isCurrent && (facts.isEmpty || facts.score($0, spot: spots[id], meanings: [:]) ?? 0 > 0) } ?? false } }.value
@@ -332,9 +346,10 @@ final class AppModel {
     private func refill(_ week: Int) async {
         isGettingReady = true
         defer { isGettingReady = false }
-        let known = scanner.photos().filter(\.isCurrent), out = excluded
+        let shelf = scanner.shelf, out = excluded
         let past = (saved.sets + saved.ready).map { Set($0.photos) }, roll = UInt64(Date().timeIntervalSince1970)
         let found = await Task.detached(priority: .utility) { () -> [(BuiltSet, Lens)] in
+            let known = shelf.photos().filter(\.isCurrent)
             var made: [(BuiltSet, Lens)] = [], earlier = past
             let new = SetBuilder(photos: Array(known.prefix(1500))), all = SetBuilder(photos: known)
             for (lens, builder, count) in [(Lens.story, all, 10), (.blend, new, 7), (.color, all, 7)] {
@@ -345,7 +360,10 @@ final class AppModel {
             return made
         }.value
         for (set, _) in found { await scanner.detail(set.ids) }
-        guard !found.isEmpty else { return }
+        guard !found.isEmpty else {
+            if scanner.isDone { saved.readyWeek = week; save() } // nothing more will turn up this week
+            return
+        }
         saved.ready = found.map { make($0, lens: $1, format: .portrait) }
         saved.readyWeek = week
         save()
@@ -373,6 +391,7 @@ final class AppModel {
             weekly.use()
             Keychain.save(weekly, "weekly")
         }
+        save() // right away, so a set is never counted twice
     }
 
     // MARK: The plan for the feed
@@ -461,11 +480,11 @@ final class AppModel {
     func photos(_ set: PhotoSet) -> [PhotoTraits] { set.photos.compactMap { traits[$0] } }
 
     func alternatives(for photo: String, in set: PhotoSet, limit: Int = 12) async -> [PhotoTraits] {
-        var builder = self.builder()
+        var builder = await self.builder()
         let excluded = self.excluded
         if let text = set.wish {
             let wish = Wish(text, here: scanner.here)
-            let fitting = SetBuilder.fitting(builder.photos, await wishes(wish, among: scanner.order).scores, isLoose: wish.isLoose, hasSubject: !wish.subjects.isEmpty), here = Set(fitting.map(\.id))
+            let fitting = SetBuilder.fitting(builder.photos, await scores(for: text, wish), isLoose: wish.isLoose, hasSubject: !wish.subjects.isEmpty), here = Set(fitting.map(\.id))
             builder = SetBuilder(photos: fitting + set.photos.filter { !here.contains($0) }.compactMap { traits[$0] })
         }
         let found = builder

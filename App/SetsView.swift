@@ -199,6 +199,8 @@ struct MakeSetView: View {
     @State private var paywall: ProReason?
     @State private var search: Task<Void, Never>?
     @State private var hasHidden = false
+    /// The lists of places and words are in memory. Loading them takes a second the first time.
+    @State private var isWarm = false
     /// The name and photos of an album, trip or person to choose from.
     private let from: String?
     private let source: [String]?
@@ -242,6 +244,7 @@ struct MakeSetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear { model.notFound = nil; model.hasCloser = false }
+            .task { await Task.detached { _ = Atlas.shared.isLoaded; _ = Tokenizer.shared.encode("a") }.value; isWarm = true }
             .onDisappear { search?.cancel() }
             .onChange(of: model.notFound) { _, new in if let new { AccessibilityNotification.Announcement(new).post() } }
             .onChange(of: text) { model.notFound = nil; model.hasCloser = false }
@@ -272,7 +275,7 @@ struct MakeSetView: View {
                 .scrollIndicators(.hidden)
             }
         } footer: {
-            if isTyped {
+            if isTyped, !isWarm { Text(" ") } else if isTyped {
                 let understood = Wish(text, here: model.scanner.here).summary
                 Text(understood.isEmpty ? "Name a subject, a place, a color, the light or a time." : "Looking for: \(understood.joined(separator: ", "))")
             } else { Text("Like “rainy France”, “dog in the snow”, “last weekend” or “beach without people”.") }

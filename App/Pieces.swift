@@ -74,7 +74,8 @@ struct Photo: View {
     private var key: String { "\(id)|\(format.rawValue)|\(Int(side))" + (framing.map { "|\($0.x),\($0.y),\($0.zoom)" } ?? "") }
 
     private func load() async {
-        await model.scanner.load()
+        // Where to crop is known once the measurements are loaded. Everything else can show right away.
+        if framing == nil, format != .original { await model.scanner.load() }
         if Task.isCancelled { return }
         traits = model.traits[id]
         let place = framing ?? Framing(x: Double(traits?.focusX ?? 0.5), y: Double(traits?.focusY ?? 0.5))

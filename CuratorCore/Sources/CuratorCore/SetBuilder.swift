@@ -128,8 +128,12 @@ public struct SetBuilder: Sendable {
         guard pool.count >= Self.smallest else { return nil }
         var best: (ids: [PhotoTraits], score: Float)?
         var again: (ids: [PhotoTraits], score: Float)?
-        for start in seeds(pool, request: request) {
-            guard let set = grow(from: [start], pool: pool.filter { $0.id != start.id }, request: request) else { continue }
+        let starts = seeds(pool, request: request), all = pool, grown = Grown(starts.count)
+        DispatchQueue.concurrentPerform(iterations: starts.count) { i in
+            grown.set(i, grow(from: [starts[i]], pool: all, request: request))
+        }
+        for set in grown.all {
+            guard let set else { continue }
             let ids = Set(set.map(\.id))
             let overlap = request.earlier.map { Float($0.intersection(ids).count) / Float(ids.count) }.max() ?? 0
             let size = Float(set.count)
@@ -193,6 +197,13 @@ public struct SetBuilder: Sendable {
     }
 
     public func match(of ids: [String]) -> SetMatch { match(ids.compactMap { self[$0] }) }
+
+    private final class Grown: @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var all: [[PhotoTraits]?]
+        init(_ count: Int) { all = Array(repeating: nil, count: count) }
+        func set(_ i: Int, _ photos: [PhotoTraits]?) { lock.lock(); all[i] = photos; lock.unlock() }
+    }
 
     // MARK: Picking
 
@@ -268,10 +279,17 @@ public struct SetBuilder: Sendable {
             guard let date = seed.date else { return nil }
             near = pool.filter { $0.date.map { abs($0.timeIntervalSince(date)) < Self.momentSpan } ?? false }
         }
-        let scored = near.map { p in (p, seeds.reduce(Float(0)) { $0 + Similarity.score($1, p, lens: lens) } / Float(seeds.count)) }.sorted { $0.1 > $1.1 }
+        let chosen = Set(seeds.map(\.id))
+        var close: [(i: Int, score: Float)] = []
+        for (i, p) in near.enumerated() {
+            let score = seeds.reduce(Float(0)) { $0 + Similarity.score($1, p, lens: lens) } / Float(seeds.count)
+            if score > floor, !chosen.contains(p.id) { close.append((i, score)) }
+        }
+        close.sort { $0.score > $1.score }
         // Only the closest hundred or so matter, which keeps big libraries fast.
-        var rest = scored.prefix(max(100, request.count * 10)).filter { $0.1 > floor }.map { p, score in
-            (photo: p, sum: score * Float(seeds.count), worst: seeds.map { Similarity.score($0, p, lens: lens) }.min()!, closest: seeds.map { Similarity.content($0, p) }.max()!, near: seeds.count { isNear($0, p) })
+        var rest = close.prefix(max(100, request.count * 10)).map { i, score in
+            let p = near[i]
+            return (photo: p, sum: score * Float(seeds.count), worst: seeds.map { Similarity.score($0, p, lens: lens) }.min()!, closest: seeds.map { Similarity.content($0, p) }.max()!, near: seeds.count { isNear($0, p) })
         }
         var set = seeds
         while set.count < request.count, !rest.isEmpty {

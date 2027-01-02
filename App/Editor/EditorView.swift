@@ -80,7 +80,7 @@ struct EditorView: View {
         .task(id: Set(set.photos)) { await state.findSpares(set, model) }
         .onChange(of: room) { state.drag = nil; state.live = nil }
         .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
-        .onChange(of: state.tool) { state.isComparing = false; if state.tool != .sound { state.songs.stop() } }
+        .onChange(of: state.tool) { state.isComparing = false; if let look = state.live { state.live = nil; edit { $0.style = look } }; if state.tool != .sound { state.songs.stop() } }
         .onDisappear { state.songs.stop() }
         .sheet(item: $around) { MakeSetView(seeds: $0.ids, lens: $0.lens) }
         .sheet(item: $sharing) { ShareSheet(files: $0.files) { model.exported(id) } }
@@ -263,8 +263,8 @@ struct EditorView: View {
 
     private func bar(_ set: PhotoSet) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("Undo", systemImage: "arrow.uturn.backward") { if let old = state.undo(set) { withAnimation(.snappy) { model.restore(old) } } }.disabled(state.undos.isEmpty).accessibilityIdentifier("undo")
-            Button("Redo", systemImage: "arrow.uturn.forward") { if let new = state.redo(set) { withAnimation(.snappy) { model.restore(new) } } }.disabled(state.redos.isEmpty)
+            Button("Undo", systemImage: "arrow.uturn.backward") { state.live = nil; if let now = model.set(id), let old = state.undo(now) { withAnimation(.snappy) { model.restore(old) } } }.disabled(state.undos.isEmpty).accessibilityIdentifier("undo")
+            Button("Redo", systemImage: "arrow.uturn.forward") { state.live = nil; if let now = model.set(id), let new = state.redo(now) { withAnimation(.snappy) { model.restore(new) } } }.disabled(state.redos.isEmpty)
             Menu("More", systemImage: "ellipsis") {
                 Button("Best order", systemImage: "arrow.left.and.right") { sort("Already in the best order", by: Sequencer.order) }
                 Button("Order by date", systemImage: "calendar") { sort("Already in order of date") { $0.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } } }

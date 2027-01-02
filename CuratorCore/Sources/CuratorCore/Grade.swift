@@ -86,7 +86,7 @@ public struct GradeShift: Equatable, Sendable {
         self.strength = min(max(strength, 0), 1)
         // Nothing moves further than this, so a night photo stays dark and a snowy one stays bright.
         func near(_ own: Float, _ goal: Float, _ limit: Float) -> Float { own + min(max(goal - own, -limit), limit) }
-        let black = from.black, white = max(from.white, black + 0.12), middle = min(max(from.middle, black + 0.05), white - 0.05)
+        let black = min(from.black, 0.83), white = max(from.white, black + 0.12), middle = min(max(from.middle, black + 0.05), white - 0.05)
         let newBlack = near(black, to.black, 0.18), newWhite = max(near(white, to.white, 0.18), newBlack + 0.2), range = newWhite - newBlack
         let newMiddle = min(max(near(middle, to.middle, 0.2), newBlack + 0.18 * range), newWhite - 0.18 * range)
         inputs = [0, max(black, 0.001), middle, min(white, 0.999), 1]

@@ -42,6 +42,7 @@ public struct Wish: Sendable, Equatable {
     private var notColors: [String] = []
     private var notHours: Set<Int> = []
     private var notMonths: Set<Int> = []
+    private var notYears: Set<Int> = []
     /// Something was typed, and none of it means anything here.
     public private(set) var isUnclear = false
     /// Words in an alphabet the phrase model can't read.
@@ -166,17 +167,23 @@ public struct Wish: Sendable, Equatable {
         var kept: [String] = [], avoided: [String] = [], now: [String] = [], reach = Reach.none
         let pointing: Set<String> = ["in", "at", "on", "from", "during", "by"], stops: Set<String> = ["with", "but", "last", "this", ","]
         func close() { if !now.isEmpty { avoided.append(now.joined(separator: " ")); now = [] } }
+        /// Right after "not" and one word, so "or" goes on with it.
+        var justClosed = false
         for word in typed {
+            if justClosed, ["or", "nor"].contains(word) { reach = .word; justClosed = false; continue }
+            justClosed = false
             if ["no", "without", "except", "excluding", "minus"].contains(word) { close(); reach = .phrase; continue }
             if ["not", "non"].contains(word) { close(); reach = .word; continue }
             if reach != .none {
                 if ["just", "only", "too", "very", "so", "really", "that", "the", "a", "an", "my", "any"].contains(word) { continue }
+                // "No photos with people" is about people.
+                if now.isEmpty, ["with", "of", "many", "much"].contains(word) || padding.contains(word) { if word == "with" { reach = .phrase }; continue }
                 if pointing.contains(word), now.isEmpty { reach = .phrase; continue }
                 if stops.contains(word) || pointing.contains(word) { close(); reach = .none }
                 else if ["and", "or"].contains(word) { close(); continue }
                 else {
                     now.append(word)
-                    if reach == .word { close(); reach = .none }
+                    if reach == .word { close(); reach = .none; justClosed = true }
                     continue
                 }
             }
@@ -194,6 +201,7 @@ public struct Wish: Sendable, Equatable {
         if words.count == 1, let word = words.first {
             if let l = Self.lights[word] { notLight.append(l); return }
             if let c = Self.colors[word] { notColors.append(c); return }
+            if let year = Int(word), (1990...2100).contains(year) { notYears.insert(year); return }
             if let t = Self.times.first(where: { $0.0 == word }) { notHours.formUnion(t.2); return }
             if let m = Self.months.firstIndex(of: word) { notMonths.insert(m + 1); return }
             if let season = Self.seasons.first(where: { $0.name == word }) { notMonths.formUnion(season.months); return }
@@ -206,12 +214,11 @@ public struct Wish: Sendable, Equatable {
         var all: [String] = [], i = 0
         while i < words.count {
             let isPointed = i > 0 && ["in", "at", "from", "to", "near", "around"].contains(words[i - 1])
-            let isFollowed = i + 1 < words.count && !small.contains(words[i + 1]) && !padding.contains(words[i + 1]) && lights[words[i + 1]] == nil && weathers[words[i + 1]] == nil && Int(words[i + 1]) == nil && !["travel", "summer", "winter", "spring", "fall", "autumn"].contains(words[i + 1]) && !months.contains(words[i + 1])
-            if !isPointed, isFollowed, (things.contains(words[i + 1]) && words[i].count > 4 && ["an", "sh", "se", "ch", "ek", "ss", "ic"].contains(where: words[i].hasSuffix))
-                || (breeds.contains(words[i + 1]) && !colors.keys.contains(words[i])) || alsoThings.contains(words[i]) {
+            if !isPointed, i + 1 < words.count, (things.contains(words[i + 1]) && words[i].count > 4 && ["an", "sh", "se", "ch", "ek", "ss", "ic"].contains(where: words[i].hasSuffix))
+                || (breeds.contains(words[i + 1]) && !colors.keys.contains(words[i])) || (alsoThings.contains(words[i]) && wares.contains(words[i + 1])) {
                 all.append(words[i] + " " + words[i + 1])
                 i += 2
-            } else if !isPointed, words[i] == "turkey", let last = all.last, !small.contains(last), !padding.contains(last) {
+            } else if words[i] == "turkey", let last = all.last, ["thanksgiving", "christmas", "roast", "roasted", "baked", "smoked", "deep-fried", "fried", "wild", "deli", "stuffed", "carving"].contains(last) {
                 all[all.count - 1] = last + " turkey" // the one on the table
                 i += 1
             } else {
@@ -223,7 +230,8 @@ public struct Wish: Sendable, Equatable {
     }
     private static let breeds: Set<String> = ["terrier", "terriers", "bulldog", "bulldogs", "shepherd", "shepherds", "pig", "pigs", "retriever", "retrievers", "coon", "sneakers"]
     /// Places that are also things when a noun follows: china plates, jordan shoes.
-    private static let alsoThings: Set<String> = ["china", "jordan", "jordans", "guinea", "turkey", "panama", "cologne"]
+    private static let alsoThings: Set<String> = ["china", "jordan", "guinea", "turkey", "panama", "cologne"]
+    private static let wares: Set<String> = ["plate", "plates", "cup", "cups", "bowl", "bowls", "doll", "dolls", "cabinet", "shoes", "sneakers", "jersey", "pig", "pigs", "fowl", "hat", "hats", "bottle", "sandwich", "dinner", "leg"]
     private static let things: Set<String> = ["bulldog", "bulldogs", "shepherd", "shepherds", "terrier", "terriers", "husky", "huskies", "greyhound", "spaniel", "mastiff", "setter", "pointer", "collie", "shorthair", "cat", "cats", "dog", "dogs", "fries", "toast", "press", "pastry", "pastries", "bread", "pizza", "pasta", "coffee", "breakfast", "food", "cuisine", "restaurant", "garden", "maple", "flag", "ivy", "muffin", "doors", "windows", "guitar", "rug", "porcelain", "tea"]
 
     private static func isKnown(_ word: String) -> Bool {
@@ -337,8 +345,9 @@ public struct Wish: Sendable, Equatable {
             if against ?? 0 > 0.4 { return 0 }
             if let spot, notPlaces.contains(where: { $0.contains(spot) }) { return 0 }
             if notLight.contains(where: { Self.fit($0, photo.grade) > 0.6 }) || notColors.contains(where: { Self.fit($0, photo.palette) > 0.5 }) { return 0 }
-            if let date = photo.date, !notHours.isEmpty || !notMonths.isEmpty {
-                let parts = calendar.dateComponents([.hour, .month], from: date)
+            if let date = photo.date, !notHours.isEmpty || !notMonths.isEmpty || !notYears.isEmpty {
+                let parts = calendar.dateComponents([.hour, .month, .year], from: date)
+                if notYears.contains(parts.year ?? -1) { return 0 }
                 if notHours.contains(parts.hour ?? -1) || notMonths.contains(parts.month ?? -1) { return 0 }
             }
             for word in ruledOut.flatMap({ $0.split(separator: " ").map(String.init) }) {

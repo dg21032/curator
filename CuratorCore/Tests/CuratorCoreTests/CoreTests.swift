@@ -543,9 +543,13 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(wish("not in black and white").score(mono, meanings: [:]), 0); XCTAssertEqual(wish("not in black and white").score(colored, meanings: [:]), 1); XCTAssertEqual(wish("not in black and white").light, [])
         XCTAssertEqual(wish("black and white").light, [.mono])
         XCTAssertEqual(wish("not in France").score(colored, spot: at(48.85, 2.3), meanings: [:]), 0); XCTAssertEqual(wish("not in France").score(colored, spot: at(40.7, -74), meanings: [:]), 1)
+        XCTAssertEqual(wish("not many people").avoided, ["people"]); XCTAssertEqual(wish("not people or dogs").avoided, ["people", "dogs"])
+        XCTAssertEqual(wish("no photos with people").avoided, ["people"]); XCTAssertEqual(wish("no photos from France").places, []); XCTAssertEqual(wish("no photos from France").avoided, ["france"])
+        XCTAssertEqual(wish("not in 2026").score(crowd, meanings: [:], calendar: newYork), 0)
+        for text in ["Istanbul, Turkey", "sunset Turkey", "China beach", "Jordan desert"] { XCTAssertEqual(wish(text).places.count, 1, text) }
         // Right words stay as they are.
         for word in ["poodles", "puddles", "canoes", "macarons", "peonies", "brutalism", "gondola"] { XCTAssertEqual(wish(word).phrase, word) }
-        for (text, thing) in [("thanksgiving turkey", "thanksgiving turkey"), ("china plates", "china plates"), ("boston terrier", "boston terrier"), ("guinea pig", "guinea pig")] { XCTAssertEqual(wish(text).places, [], text); XCTAssertEqual(wish(text).phrase, thing) }
+        for (text, thing) in [("jordan shoes", "jordan shoes"), ("thanksgiving turkey", "thanksgiving turkey"), ("china plates", "china plates"), ("boston terrier", "boston terrier"), ("guinea pig", "guinea pig")] { XCTAssertEqual(wish(text).places, [], text); XCTAssertEqual(wish(text).phrase, thing) }
         XCTAssertEqual(wish("turkey").places.count, 1); XCTAssertEqual(wish("china last summer").places.count, 1); XCTAssertEqual(wish("sunset in turkey").places.count, 1)
         XCTAssertFalse(wish("road trip in the US").wantsPeople); XCTAssertEqual(wish("road trip in the US").places.map(\.name), ["USA"])
         XCTAssertEqual(wish("10 best sunsets").subjects.contains("10"), false); XCTAssertEqual(wish("3 days ago").span?.start, day(2026, 12, 29)); XCTAssertEqual(wish("3 days ago").subjects, [])

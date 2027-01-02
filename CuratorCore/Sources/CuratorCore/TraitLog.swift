@@ -38,30 +38,54 @@ public struct TraitLog: Sendable {
 
     private func read() -> (traits: [String: PhotoTraits], written: Int, good: Int, size: Int) {
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return ([:], 0, 0, 0) }
-        let decoder = PropertyListDecoder()
-        var found: [String: PhotoTraits] = [:]
-        var written = 0
+        // Where each part is, which takes no time. Reading what's in them does, so every core helps.
+        var parts: [Range<Int>] = []
         var at = data.startIndex, good = at
         while at + 4 <= data.endIndex {
             let length = data[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
             at += 4
             guard length > 0, at + length <= data.endIndex else { break }
-            if let part = try? decoder.decode([PhotoTraits].self, from: data.subdata(in: at..<at + length)) {
-                for t in part { found[t.id] = t }
-                written += part.count
-            }
+            parts.append(at..<at + length)
             at += length
             good = at
+        }
+        let results = Results(parts.count)
+        let places = parts
+        DispatchQueue.concurrentPerform(iterations: places.count) { i in
+            results.set(i, (try? PropertyListDecoder().decode([PhotoTraits].self, from: data.subdata(in: places[i]))) ?? [])
+        }
+        var found: [String: PhotoTraits] = [:]
+        var written = 0
+        for part in results.all { // in the order they were written, so the newest wins
+            for t in part { found[t.id] = t }
+            written += part.count
         }
         return (found, written, good - data.startIndex, data.count)
     }
 
+    private final class Results: @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var all: [[PhotoTraits]]
+        init(_ count: Int) { all = Array(repeating: [], count: count) }
+        func set(_ i: Int, _ traits: [PhotoTraits]) { lock.lock(); all[i] = traits; lock.unlock() }
+    }
+
     /// Writes only what's current. Worth it once half the file is out of date, or after a crash.
     public func rewrite(_ traits: [PhotoTraits]) throws {
-        var data = Data()
-        for start in stride(from: 0, to: traits.count, by: 500) { data.append(try Self.part(Array(traits[start..<min(start + 500, traits.count)]))) }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
+        let files = FileManager.default, new = file.appendingPathExtension("new")
+        try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: new)
+        let handle = try FileHandle(forWritingTo: new)
+        do {
+            // A part at a time, because all of it at once is over 100 MB for a big library.
+            for start in stride(from: 0, to: traits.count, by: 500) { try handle.write(contentsOf: try Self.part(Array(traits[start..<min(start + 500, traits.count)]))) }
+            try handle.close()
+        } catch {
+            try? handle.close()
+            try? files.removeItem(at: new)
+            throw error
+        }
+        if files.fileExists(atPath: file.path) { _ = try files.replaceItemAt(file, withItemAt: new) } else { try files.moveItem(at: new, to: file) }
     }
 
     private static func part(_ traits: [PhotoTraits]) throws -> Data {

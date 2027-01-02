@@ -216,7 +216,10 @@ struct SparesView: View {
     private func swap(_ id: String) {
         withAnimation(.snappy) {
             if let selected = state.selected, set.photos.contains(selected) {
-                edit { set in if let i = set.photos.firstIndex(of: selected) { set.photos[i] = id } }
+                edit { set in
+                    if let i = set.photos.firstIndex(of: selected) { set.photos[i] = id }
+                    if set.lead == selected { set.lead = id }
+                }
             } else if set.photos.count < 20 {
                 edit { $0.photos.append(id) }
             }

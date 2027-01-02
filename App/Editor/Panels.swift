@@ -86,7 +86,7 @@ struct StylePanel: View {
                 HStack(spacing: 6) {
                     ForEach(Look.starts, id: \.name) { start in
                         let isOn = isLike(start.look)
-                        Button { state.isComparing = false; edit { set in var look = start.look; look.match = set.style.match; set.style = look } } label: {
+                        Button { state.isComparing = false; state.live = nil; edit { set in var look = start.look; look.match = set.style.match; set.style = look } } label: {
                             Text(start.name).marking(isOn ? .black : Kit.bone).padding(.horizontal, 12).frame(minHeight: 44).background(isOn ? Kit.bone : Kit.raised).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -113,7 +113,10 @@ struct StylePanel: View {
         Ruler(name: one == .match ? "Copy photo \(leader)" : one.title, id: one.rawValue, value: value(one), range: one.range) {
             guard let look = state.live else { return }
             state.live = nil
-            edit { $0.style = look }
+            edit {
+                $0.style = look
+                if look.match > 0, $0.lead == nil { $0.lead = $0.leader } // so a new order doesn't change whose look it is
+            }
         }
         Text(one == .match && !state.showsAll && isLeading ? "This is the photo being copied, so it doesn't change." : one.detail).hint()
         }

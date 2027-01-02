@@ -34,7 +34,7 @@ final class Scanner {
     /// Photos in sets and the feed. They're measured even if they aren't in the usual list, such as finished copies.
     @ObservationIgnored var alsoNeeded: () -> Set<String> = { [] }
 
-    struct Facts { var isFavorite: Bool; var rating: Int }
+    struct Facts: Sendable { var isFavorite: Bool; var rating: Int }
 
     @ObservationIgnored private let log = TraitLog(file: URL.applicationSupportDirectory.appendingPathComponent("traits.log"))
     @ObservationIgnored private var loading: Task<Void, Never>?
@@ -95,17 +95,20 @@ final class Scanner {
             loading = Task {
                 let log = log
                 let old = URL.applicationSupportDirectory.appendingPathComponent("traits.plist")
-                let found = await Task.detached { () -> [String: PhotoTraits] in
+                let (found, isWorn) = await Task.detached { () -> ([String: PhotoTraits], Bool) in
                     var (known, written) = log.load()
                     // The first version kept one big file.
                     if known.isEmpty, let all = Disk.load([PhotoTraits].self, "traits") {
                         known = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                         written = .max
                     }
-                    if written > known.count * 2 + 200, (try? log.rewrite(Array(known.values))) != nil { try? FileManager.default.removeItem(at: old) }
-                    return known
+                    return (known, written > known.count * 2 + 200)
                 }.value
                 traits = found
+                // Tidied up afterwards, so nobody waits for it. Anything new is written after it.
+                if isWorn {
+                    saving = Task { await Task.detached(priority: .utility) { if (try? log.rewrite(Array(found.values))) != nil { try? FileManager.default.removeItem(at: old) } }.value }
+                }
             }
         }
         await loading?.value
@@ -181,17 +184,27 @@ final class Scanner {
 
     private func pass(_ pass: Pass) async {
         if Task.isCancelled { return }
-        let all = ScanOrder.order(order, favorites: Set(facts.keys))
+        // Worked out away from the main thread, because going through a big library takes a moment even when nothing is new.
+        let (list, known, loved, old, skipped) = (order, traits, Set(facts.keys), stale, unreadable)
+        let (all, neighbors) = await Task.detached { () -> ([String], [String: String]) in
+            let waiting = ScanOrder.order(list, favorites: loved).filter { id in
+                if skipped.contains(id) { return false }
+                return pass == .look ? known[id] == nil || old.contains(id) : known[id].map { !$0.isCurrent } ?? false
+            }
+            return (waiting, pass == .judge && !waiting.isEmpty ? Dictionary(zip(list.dropFirst(), list), uniquingKeysWith: { first, _ in first }) : [:])
+        }.value
+        if all.isEmpty, first.isEmpty { count(); return }
         var at = 0
         var twins = 0
         let began = Date(), pause = total > 8000 ? 1.5 : 0.4 // counting a big library takes a while
         var done = 0, shown = Date()
-        var batch: [(String, PhotoTraits?)] = []
+        var batch: [(String, PhotoTraits?)] = [], later: [String] = []
+        defer { if !later.isEmpty { first = later.reversed() } }
 
         func next() -> String? {
-            while let id = first.first {
-                first.removeFirst()
+            while let id = first.popLast() {
                 if needs(id, pass), !busy.contains(id) { return id }
+                if pass == .look, needs(id, .judge) { later.append(id) } // its turn comes in the next pass
             }
             while at < all.count {
                 let id = all[at]
@@ -212,7 +225,6 @@ final class Scanner {
             if unsaved.count >= 400 || Date().timeIntervalSince(savedAt) > 4 { Task { await flush() } }
         }
 
-        let neighbors = pass == .judge ? Dictionary(uniqueKeysWithValues: zip(order.dropFirst(), order)) : [:]
         /// The next photo that really needs work. Shots seconds apart share one judgment.
         func job() -> Job? {
             while let id = next() {
@@ -275,7 +287,7 @@ final class Scanner {
     // MARK: On demand
 
     /// Moves these to the front of the line.
-    func prioritize(_ ids: [String]) { first = ids.filter { needs($0, .look) || needs($0, .judge) } }
+    func prioritize(_ ids: [String]) { first = ids.reversed().filter { needs($0, .look) || needs($0, .judge) } } // taken from the end
 
     /// Measures exactly these photos now, for a set somebody is waiting for. Color first, then the models until time runs out.
     func prepare(_ ids: [String], seconds: Double, progress: (Int) -> Void = { _ in }) async {
@@ -319,14 +331,22 @@ final class Scanner {
         count()
     }
 
-    /// What the set builder works with. Favorites and stars count toward how good a photo is.
-    func photos(_ ids: [String]? = nil) -> [PhotoTraits] {
-        (ids ?? order).compactMap { id in
-            guard var t = traits[id] else { return nil }
-            if let f = facts[id] { t.quality += (f.isFavorite ? 0.3 : 0) + (f.rating > 0 ? Float(f.rating - 3) * 0.2 : 0) }
-            return t
+    /// Everything a set builder needs, copied in no time. Going through it happens wherever it's used.
+    struct Shelf: Sendable {
+        var order: [String]
+        var traits: [String: PhotoTraits]
+        var facts: [String: Facts]
+
+        /// Favorites and stars count toward how good a photo is.
+        func photos(_ ids: [String]? = nil) -> [PhotoTraits] {
+            (ids ?? order).compactMap { id in
+                guard var t = traits[id] else { return nil }
+                if let f = facts[id] { t.quality += (f.isFavorite ? 0.3 : 0) + (f.rating > 0 ? Float(f.rating - 3) * 0.2 : 0) }
+                return t
+            }
         }
     }
+    var shelf: Shelf { Shelf(order: order, traits: traits, facts: facts) }
 
     // MARK: In the background
 
