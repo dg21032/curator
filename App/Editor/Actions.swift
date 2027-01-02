@@ -43,7 +43,7 @@ struct PhotoActions: View {
     let id: String
     let around: ([String]) -> Void
 
-    private var at: Int { set.photos.firstIndex(of: id) ?? 0 }
+    private var at: Int { self.set.photos.firstIndex(of: id) ?? 0 }
 
     var body: some View {
         HStack(spacing: 0) {
