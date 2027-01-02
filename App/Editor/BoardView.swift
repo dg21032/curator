@@ -1,4 +1,5 @@
 import CuratorCore
+import PhotosUI
 import SwiftUI
 
 /// Every photo in the set at once. Touch one and move it: nothing to hold first, and the rest make room as it goes. It all
@@ -72,7 +73,7 @@ struct BoardView: View {
                 Text(String(format: "%02d", number)).readout(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.7))
             }
             .overlay(alignment: .bottom) {
-                if isFixed, set.leader == id, isMarking { Text("Copied").marking(.black).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 18).background(Kit.signal) }
+                if isFixed, set.leader == id, isMarking { Text(set.style.match > 0 ? "Copied" : "Copy this").marking(.black).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 18).background(Kit.signal) }
             }
             .overlay { Rectangle().strokeBorder(Kit.signal, lineWidth: isFixed ? (isMarking && set.leader == id ? 2 : 0) : state.selected == id ? 2 : 0) }
             .contentShape(.rect)
@@ -83,8 +84,8 @@ struct BoardView: View {
     }
 
     private func target(_ at: CGPoint, left: CGFloat, top: CGFloat, fit: (columns: Int, width: Double, height: Double)) -> Int? {
-        // Past the edge where the spares are takes it out: below on a narrow page, and to the right or below on a wide one.
-        guard at.y < frame.maxY + 24, at.x < frame.maxX + 24 else { return nil }
+        // Only letting go among the other photos takes it out. Anywhere else, it goes to the nearest place.
+        if state.tray.contains(at) { return nil }
         return Board.slot(x: at.x - frame.minX - left, y: at.y - frame.minY - top, count: set.photos.count, columns: fit.columns, width: fit.width, height: fit.height, gap: gap)
     }
 
@@ -112,7 +113,9 @@ struct BoardView: View {
 /// The next best photos. Drag one onto the board to add it, or tap it to trade places with the selected photo. Photos dropped
 /// here leave the set.
 struct SparesView: View {
+    @Environment(AppModel.self) private var model
     @GestureState private var isTouching = false
+    @State private var picked: [PhotosPickerItem] = []
     let set: PhotoSet
     let state: EditorState
     let edit: ((inout PhotoSet) -> Void) -> Void
@@ -132,20 +135,26 @@ struct SparesView: View {
     }
     private var hint: String {
         if isLeaving { return canLeave ? "Let go to take it out" : "A set needs \(SetBuilder.smallest) photos" }
-        if free.isEmpty { return state.isLooking ? "Looking for more" : "Nothing else fits" }
-        if let selected = state.selected, let i = set.photos.firstIndex(of: selected) { return "Tap to swap with \(String(format: "%02d", i + 1))" }
-        return set.photos.count < 20 ? "Drag up to add" : "20 photos is the most"
+        if free.isEmpty { return state.isLooking ? "Looking for more" : "No others match closely enough" }
+        if let selected = state.selected, let i = set.photos.firstIndex(of: selected) { return "Tap one to swap it with \(String(format: "%02d", i + 1))" }
+        return set.photos.count < 20 ? "Tap or drag to add" : "20 is the most. Select a photo to swap it"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Also fits").marking(Kit.bone)
-                Text(hint).marking(isLeaving ? Kit.alert : Kit.steel).accessibilityIdentifier("hint")
-                Spacer()
-                if free.count > size { Button { withAnimation(.snappy) { state.page += 1 } } label: { Text("More").marking(Kit.bone).frame(minWidth: 44, minHeight: 30, alignment: .trailing).contentShape(.rect) } }
+                Text(hint).hint(isLeaving ? Kit.alert : Kit.steel).lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("hint")
+                Spacer(minLength: 4)
+                if free.count > size { Button { withAnimation(.snappy) { state.page += 1 } } label: { Text("More").marking(Kit.bone).frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect) } }
+                PhotosPicker(selection: $picked, maxSelectionCount: max(1, 20 - set.photos.count), selectionBehavior: .ordered, matching: .images, photoLibrary: .shared()) {
+                    Image(systemName: "plus").foregroundStyle(Kit.bone).frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .disabled(set.photos.count >= 20)
+                .accessibilityLabel("Add from Photos")
             }
-            .frame(minHeight: 30)
+            .frame(minHeight: 44)
+            .onChange(of: picked) { _, new in add(new.compactMap(\.itemIdentifier)) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(shown, id: \.self) { id in
                     Color.clear.aspectRatio(0.8, contentMode: .fit)
@@ -189,6 +198,18 @@ struct SparesView: View {
                 edit { $0.photos = Board.moved($0.photos, drag.id, to: slot) }
                 state.selected = drag.id
             }
+        }
+    }
+
+    /// Photos chosen by hand, whether or not they match.
+    private func add(_ ids: [String]) {
+        picked = []
+        let new = ids.filter { Library.asset($0) != nil && !set.photos.contains($0) }
+        if new.count < ids.count { state.say(new.isEmpty ? "Already in the set, or not shared with Curator" : "Some weren't added") }
+        guard !new.isEmpty else { return }
+        Task {
+            await model.scanner.prepare(new, seconds: 5)
+            withAnimation(.snappy) { edit { set in set.photos = Array((set.photos + new.filter { !set.photos.contains($0) }).prefix(20)) } }
         }
     }
 

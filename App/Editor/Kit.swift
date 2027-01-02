@@ -20,6 +20,8 @@ extension View {
     func marking(_ color: Color = Kit.steel) -> some View {
         font(Kit.text(11, .caption2, medium: true)).tracking(0.7).textCase(.uppercase).foregroundStyle(color)
     }
+    /// Whole sentences, which are hard to read in capitals.
+    func hint(_ color: Color = Kit.steel) -> some View { font(Kit.text(13, .footnote)).foregroundStyle(color) }
     /// The same, for numbers that change.
     func readout(_ color: Color = Kit.bone) -> some View {
         font(.system(.caption, design: .monospaced).weight(.medium)).monospacedDigit().foregroundStyle(color)
@@ -51,6 +53,7 @@ struct KitButton: ButtonStyle {
 /// A value on a ruler. Drag anywhere along it, and tap twice to go back to zero.
 struct Ruler: View {
     let name: String
+    var id: String
     @Binding var value: Float
     let range: ClosedRange<Float>
     /// Once, when the finger leaves.
@@ -102,7 +105,7 @@ struct Ruler: View {
             value = min(max(value + (way == .increment ? 0.05 : -0.05), range.lowerBound), range.upperBound)
             ended()
         }
-        .accessibilityIdentifier("ruler-\(name)")
+        .accessibilityIdentifier("ruler-\(id)")
     }
 }
 

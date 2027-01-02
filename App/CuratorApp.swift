@@ -1,10 +1,14 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct CuratorApp: App {
     @State private var model = AppModel()
 
-    init() { Scanner.register() }
+    init() {
+        Scanner.register()
+        UNUserNotificationCenter.current().delegate = Reminders.shared // has to be there before launch ends
+    }
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -39,6 +43,7 @@ struct RootView: View {
             }
         }
         .sheet(item: $model.paywall) { ProView(reason: $0) }
+        .onChange(of: Reminders.shared.opened) { model.openFromOutside() }
         .alert("Curator", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK") {}
         } message: { Text(model.problem ?? "") }

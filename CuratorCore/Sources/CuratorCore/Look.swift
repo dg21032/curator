@@ -25,7 +25,7 @@ public struct Look: Codable, Hashable, Sendable {
 extension Look {
     /// Places to start. Everything in them can still be moved.
     public static let starts: [(name: String, look: Look)] = [
-        ("As shot", Look()),
+        ("None", Look()),
         ("Film", Look(warmth: 0.2, contrast: -0.1, fade: 0.45, color: -0.12)),
         ("Golden", Look(warmth: 0.55, contrast: 0.1, color: 0.1)),
         ("Cold", Look(warmth: -0.5, contrast: 0.15, color: -0.2)),

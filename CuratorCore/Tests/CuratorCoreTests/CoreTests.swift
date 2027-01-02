@@ -638,6 +638,15 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(sets.left(on: monday.addingTimeInterval(8 * 86400), calendar: far), 3)
     }
 
+    func testThePlanPutsLikeCoversTogether() {
+        let orange = (0..<2).map { photo("o\($0)", pixels(0.95, 0.55, 0.2), content: subject(9000 + $0)) }, blue = (0..<2).map { photo("b\($0)", pixels(0.15, 0.4, 0.9), content: subject(9100 + $0)) }
+        let mixed = [orange[0], blue[0], orange[1], blue[1]], order = FeedOrder.best(mixed, above: [blue[0], blue[1], blue[0]])
+        XCTAssertEqual(order.sorted(), [0, 1, 2, 3])
+        XCTAssertLessThan(FeedOrder.cost(order.map { mixed[$0] } + blue), FeedOrder.cost(mixed + blue))
+        XCTAssertEqual(order, FeedOrder.best(mixed, above: [blue[0], blue[1], blue[0]]))
+        XCTAssertEqual(FeedOrder.best([], above: blue), []); XCTAssertEqual(FeedOrder.best([orange[0]], above: blue), [0])
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

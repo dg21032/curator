@@ -88,6 +88,7 @@ duo() { # folder for pictures
   for s in set sets browse gallery feed; do show $s; fold close --wait; sleep 3; snap "fold-$s-1-closed"; fold open --wait; sleep 3; snap "fold-$s-2-open"; done
   xcrun simctl spawn "$D" log show --last 15m --info --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "OVERFLOW .*" | sort | uniq -c > "$out/overflow.txt"
   [ -s "$out/overflow.txt" ] && { note "A PAGE WAS TOO WIDE"; gone="$gone overflow"; }
+  fold close --wait # the next tests take their pictures on the outside
   note "DUO DONE"; [ -z "$gone" ] || { echo "DUO: the app wasn't running for$gone" >> "$out/result.txt"; return 1; }
 }
 
@@ -124,7 +125,7 @@ while :; do
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
       vision
-      taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testSetsAreReady testTheFreePlanCountsSaves && passed=1
+      taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testThePlanForAFeed testSetsAreReady testTheFreePlanCountsSaves && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       [ -n "$passed" ] && { duo "$out/shots/duo" || passed=""; }
     fi

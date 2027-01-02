@@ -76,7 +76,7 @@ struct ProView: View {
                         Text(offer.isYearly ? "\(offer.price) a year" : "\(offer.price) a month").font(.body.weight(.medium))
                     }
                     .padding(16)
-                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.ink.opacity(chosen == offer.id ? 1 : 0.2), lineWidth: chosen == offer.id ? 2 : 1) }
+                    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.ink.opacity(chosen == offer.id ? 1 : 0.2), lineWidth: chosen == offer.id ? 2 : 1) }
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

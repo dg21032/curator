@@ -69,7 +69,7 @@ public enum Format: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .original: "As shot"
+        case .original: "Original"
         case .portrait: "4:5"
         case .tall: "3:4"
         case .square: "1:1"

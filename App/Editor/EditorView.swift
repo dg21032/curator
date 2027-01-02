@@ -97,6 +97,7 @@ struct EditorView: View {
         }
         .alert("Saved to your Curator album", isPresented: $isSaved) {
             Button("Mark as posted") { model.change(id) { $0.posted = Date() } }
+            if let caption = set.caption { Button("Copy caption") { UIPasteboard.general.string = caption; state.say("Caption copied") } }
             Button("Not yet", role: .cancel) {}
         } message: { Text("The photos are in order and newest in your library. Posted photos won't be suggested again.") }
         .confirmationDialog("Copying a look is part of Pro", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { way in
@@ -115,11 +116,12 @@ struct EditorView: View {
             Group {
                 switch state.tool {
                 case .arrange: BoardView(set: set, state: state, edit: edit, frame: $board)
+                case .sound: BoardView(set: set, state: state, edit: edit, frame: .constant(.zero), isFixed: true)
                 case .style where state.showsAll: BoardView(set: set, state: state, edit: edit, frame: .constant(.zero), isFixed: true)
                 default: if let now = current(set) { Stage(set: set, id: now, state: state, edit: edit) }
                 }
             }
-            .padding(.horizontal, state.tool == .arrange || (state.tool == .style && state.showsAll) ? 16 : 0)
+            .padding(.horizontal, state.tool == .arrange || state.tool == .sound || (state.tool == .style && state.showsAll) ? 16 : 0)
             .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -135,7 +137,7 @@ struct EditorView: View {
                     Spacer()
                     small("Crop") { state.tool = .crop }
                     small("Make first") { withAnimation(.snappy) { edit { $0.photos = Board.moved($0.photos, selected, to: 0) } } }.disabled(i == 0)
-                    if set.photos.count > SetBuilder.smallest { small("Take out", Kit.alert) { takeOut(selected) } }
+                    small("Take out", Kit.alert) { if set.photos.count > SetBuilder.smallest { takeOut(selected) } else { state.say("A set needs \(SetBuilder.smallest) photos") } }
                     Menu {
                         Button("Make a set around it", systemImage: "square.stack") { around = Around(ids: [selected]) }
                         if set.photos.count > SetBuilder.smallest { Button("Never suggest it", systemImage: "hand.raised", role: .destructive) { model.neverSuggest(selected); takeOut(selected) } }
@@ -148,10 +150,10 @@ struct EditorView: View {
                 }
             default:
                 let i = current(set).flatMap { set.photos.firstIndex(of: $0) } ?? 0
-                if state.tool == .style, state.showsAll { Text("\(set.photos.count) photos").readout() } else { Text("\(String(format: "%02d", i + 1)) / \(String(format: "%02d", set.photos.count))").readout() }
+                if state.tool == .sound || (state.tool == .style && state.showsAll) { Text("\(set.photos.count) photos").readout() } else { Text("\(String(format: "%02d", i + 1)) / \(String(format: "%02d", set.photos.count))").readout() }
                 Spacer()
                 if state.tool == .style {
-                    small("Compare", state.isComparing ? Kit.signal : Kit.bone) { state.isComparing.toggle() }.accessibilityAddTraits(state.isComparing ? .isSelected : [])
+                    small(state.isComparing ? "Showing original" : "Show original", state.isComparing ? Kit.signal : Kit.bone) { state.isComparing.toggle() }.accessibilityAddTraits(state.isComparing ? .isSelected : [])
                     small(state.showsAll ? "One" : "All") { state.showsAll.toggle() }.accessibilityLabel(state.showsAll ? "Show one photo" : "Show all photos").accessibilityIdentifier("one")
                 }
             }
@@ -160,6 +162,13 @@ struct EditorView: View {
 
     private func small(_ title: String, _ color: Color = Kit.bone, run: @escaping () -> Void) -> some View {
         Button(action: run) { Text(title).marking(color).lineLimit(1).padding(.horizontal, 8).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
+    }
+
+    private func sort(_ done: String, by order: ([PhotoTraits]) -> [PhotoTraits]) {
+        guard let now = model.set(id) else { return }
+        var new = now
+        model.reorder(&new, by: order)
+        if new.photos == now.photos { state.say(done) } else { withAnimation(.snappy) { edit { $0.photos = new.photos } } }
     }
 
     private func takeOut(_ photo: String) {
@@ -178,11 +187,14 @@ struct EditorView: View {
             case .crop:
                 Filmstrip(set: set, state: state, current: current(set))
                 CropPanel(set: set, current: current(set), edit: edit).padding(.horizontal, 16)
-            case .style: StylePanel(set: set, state: state, edit: edit, showsAll: false).padding(.horizontal, 16)
+            case .style:
+                if !state.showsAll { Filmstrip(set: set, state: state, current: current(set)) }
+                StylePanel(set: set, state: state, edit: edit, showsAll: false).padding(.horizontal, 16)
             case .sound: EmptyView()
             }
         }
         .padding(.bottom, 12)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("editor")) } action: { state.tray = $0 }
     }
 
     /// Beside the photos on a wide one, or below the fold when the phone is propped up.
@@ -192,27 +204,30 @@ struct EditorView: View {
             case .arrange:
                 let columns = space.size.width > 520 ? 6 : 4
                 let tall = ((space.size.width - 32 - 6 * CGFloat(columns - 1)) / CGFloat(columns)) / 0.8 + 6
-                let isRoomy = space.size.height > 330
-                VStack(alignment: .leading, spacing: 20) {
-                    SparesView(set: set, state: state, edit: edit, board: board, columns: columns, rows: max(1, Int((space.size.height - 72 - (isRoomy ? 110 : 0)) / tall)))
-                    if isRoomy { Spacer(minLength: 0); Readouts(match: set.match, showsBars: true) }
-                }
-                .padding(16)
+                SparesView(set: set, state: state, edit: edit, board: board, columns: columns, rows: max(1, Int((space.size.height - 86) / tall))).padding(16)
             case .crop:
                 VStack(spacing: 20) {
                     CropPanel(set: set, current: current(set), edit: edit).padding(.horizontal, 16)
                     Filmstrip(set: set, state: state, current: current(set))
                 }
                 .padding(.vertical, 16)
-            case .style: ScrollView { StylePanel(set: set, state: state, edit: edit, showsAll: true).padding(16) }
+            case .style: ScrollView {
+                VStack(spacing: 16) {
+                    if !state.showsAll { Filmstrip(set: set, state: state, current: current(set)) }
+                    StylePanel(set: set, state: state, edit: edit, showsAll: true).padding(.horizontal, 16)
+                }
+                .padding(.vertical, 16)
+            }
             case .sound: ScrollView { SoundPanel(set: set, state: state) }
             }
         }
         .background(Kit.panel)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("editor")) } action: { state.tray = $0 }
     }
 
     private func tools(_ set: PhotoSet) -> some View {
         VStack(spacing: 0) {
+            if let note = state.note { Text(note).hint(Kit.bone).frame(maxWidth: .infinity, minHeight: 36).background(Kit.raised).transition(.move(edge: .bottom).combined(with: .opacity)) }
             Hairline()
             HStack(spacing: 0) {
                 ForEach(EditorState.Tool.allCases) { tool in
@@ -241,6 +256,7 @@ struct EditorView: View {
             }
             .padding(.leading, 8)
         }
+        .animation(.snappy(duration: 0.2), value: state.note)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .background(Kit.stage)
     }
@@ -250,13 +266,13 @@ struct EditorView: View {
             Button("Undo", systemImage: "arrow.uturn.backward") { if let old = state.undo(set) { withAnimation(.snappy) { model.restore(old) } } }.disabled(state.undos.isEmpty).accessibilityIdentifier("undo")
             Button("Redo", systemImage: "arrow.uturn.forward") { if let new = state.redo(set) { withAnimation(.snappy) { model.restore(new) } } }.disabled(state.redos.isEmpty)
             Menu("More", systemImage: "ellipsis") {
-                Button("Best order", systemImage: "arrow.left.and.right") { withAnimation(.snappy) { edit { model.reorder(&$0, by: Sequencer.order) } } }
-                Button("Order by date", systemImage: "calendar") { withAnimation(.snappy) { edit { model.reorder(&$0) { $0.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } } } } }
+                Button("Best order", systemImage: "arrow.left.and.right") { sort("Already in the best order", by: Sequencer.order) }
+                Button("Order by date", systemImage: "calendar") { sort("Already in order of date") { $0.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } } }
                 Button("Make another like this", systemImage: "square.stack") { around = Around(ids: set.lens == .story ? [] : Array(set.photos.prefix(3)), lens: set.lens) }
                 let isPlanned = model.saved.plan.contains(id)
-                if set.posted == nil { Button(isPlanned ? "Take out of feed plan" : "Add to feed plan", systemImage: "square.grid.3x3") { model.plan(id, !isPlanned) } }
+                if set.posted == nil { Button(isPlanned ? "Take out of feed plan" : "Add to feed plan", systemImage: "square.grid.3x3") { model.plan(id, !isPlanned); state.say(isPlanned ? "Taken out of your feed plan" : "Added to your feed plan") } }
                 Button("Rename", systemImage: "pencil") { newTitle = set.title; isRenaming = true }
-                Button(set.posted == nil ? "Mark as posted" : "Mark as not posted", systemImage: "checkmark") { model.change(id) { $0.posted = $0.posted == nil ? Date() : nil } }
+                Button(set.posted == nil ? "Mark as posted" : "Mark as not posted", systemImage: "checkmark") { state.say(set.posted == nil ? "Marked as posted" : "Marked as not posted"); model.change(id) { $0.posted = $0.posted == nil ? Date() : nil } }
                 Button("Delete set", systemImage: "trash", role: .destructive) { isDeleting = true }
             }
         }

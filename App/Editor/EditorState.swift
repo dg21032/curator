@@ -19,6 +19,18 @@ final class EditorState {
     var isComparing = false
     /// The look while a ruler is moving. It becomes the set's own when the finger leaves.
     var live: Look?
+    /// Where the other photos are. Only letting go in there takes a photo out.
+    var tray = CGRect.zero
+    /// A line that says what just happened, for a moment.
+    private(set) var note: String?
+    @ObservationIgnored private var noting: Task<Void, Never>?
+
+    func say(_ words: String) {
+        note = words
+        AccessibilityNotification.Announcement(words).post()
+        noting?.cancel()
+        noting = Task { try? await Task.sleep(for: .seconds(2.2)); if !Task.isCancelled { note = nil } }
+    }
     var adjustment = Adjustment.match
     /// The next best photos for this set, a handful at a time.
     private(set) var spares: [String] = []
@@ -98,7 +110,7 @@ final class EditorState {
         /// What moving it does, in a line.
         var detail: String {
             switch self {
-            case .match: "Gives every photo the light and color of the marked one. Tap another photo to copy that instead."
+            case .match: "Gives the other photos the light and color of the marked one. Tap a photo to copy that one."
             case .warmth: "Left is cooler, right is warmer."
             case .contrast: "Left is softer, right is punchier."
             case .fade: "Lifts the blacks, like a print that saw some sun."

@@ -10,6 +10,9 @@ struct FeedView: View {
 
     private var planned: [PhotoSet] { model.planned }
     @State private var hasHidden = false
+    /// The order before "Best order", for a few seconds.
+    @State private var before: [UUID]?
+    @State private var note: String?
 
     var body: some View {
         NavigationStack {
@@ -69,11 +72,72 @@ struct FeedView: View {
                 PaletteBar(palette: palette, height: 28)
                 Text(names(palette)).font(.subheadline).foregroundStyle(Color.quiet)
                 Text("Turn on “Fit my feed” when you make a set to stay close to these.").font(.subheadline).foregroundStyle(Color.quiet)
-                Text(planned.isEmpty ? "Open a set and choose “Add to feed plan” to see it here." : "Hold and drag a planned set to change when it's posted.").font(.subheadline).foregroundStyle(Color.quiet)
                 picker("Change your posts").font(.subheadline)
+                plan
                 if hasHidden { Text("Curator isn't allowed to see some of those photos.").font(.footnote).foregroundStyle(Color.quiet) }
             }
             .padding(.horizontal, 20)
+        }
+    }
+
+    /// What to post, in which order, and when.
+    private var plan: some View {
+        let others = model.saved.sets.filter { $0.posted == nil && !model.saved.plan.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Plan").font(.wallSmall).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let before { Button("Undo") { withAnimation(.snappy) { model.saved.plan = before; model.save() }; self.before = nil }.frame(minHeight: 44) }
+                else if planned.count >= 2 { Button("Best order") { arrange() }.frame(minHeight: 44).accessibilityIdentifier("bestOrder") }
+            }
+            .font(.subheadline)
+            Text(note ?? (planned.isEmpty ? "Add a set to see it above your feed." : "The one marked Next goes up first. Hold and drag to change the order.")).font(.subheadline).foregroundStyle(Color.quiet)
+            ForEach(others.prefix(6)) { set in
+                HStack(spacing: 12) {
+                    if let first = set.photos.first { Photo(id: first, format: .tall, side: 160, styling: model.styling(for: first, in: set)).frame(width: 42, height: 56).accessibilityHidden(true) }
+                    Text(set.title).font(.subheadline).lineLimit(2)
+                    Spacer()
+                    Button { withAnimation(.snappy) { model.plan(set.id, true) } } label: { Text("Add").font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }.accessibilityLabel("Add \(set.title) to the plan")
+                }
+            }
+            if !planned.isEmpty { reminder }
+        }
+        .padding(.top, 12)
+        .onChange(of: model.saved.plan) { note = nil }
+    }
+
+    private func arrange() {
+        let old = model.saved.plan
+        let isNew = withAnimation(.snappy) { model.arrangePlan() }
+        if isNew { before = old; Task { try? await Task.sleep(for: .seconds(6)); before = nil } } else { note = "Already in the best order." }
+    }
+
+    private var reminder: some View {
+        let day = model.saved.postDay
+        return VStack(alignment: .leading, spacing: 6) {
+            Toggle("Remind me to post", isOn: Binding(get: { day != nil }, set: { on in
+                if !on { model.saved.postDay = nil; model.save(); return }
+                Task { if await Reminders.shared.turnOn() { model.saved.postDay = PostDay(); model.save() } }
+            }))
+            .accessibilityIdentifier("remind")
+            if let day {
+                HStack {
+                    Picker("Day", selection: Binding(get: { day.weekday }, set: { new in model.saved.postDay?.weekday = new; model.save() })) {
+                        ForEach(1...7, id: \.self) { Text(Calendar.current.weekdaySymbols[$0 - 1]).tag($0) }
+                    }
+                    .labelsHidden()
+                    DatePicker("Time", selection: Binding(get: { Calendar.current.date(from: DateComponents(hour: day.hour, minute: day.minute)) ?? Date() }, set: { new in
+                        let parts = Calendar.current.dateComponents([.hour, .minute], from: new)
+                        model.saved.postDay?.hour = parts.hour ?? 18
+                        model.saved.postDay?.minute = parts.minute ?? 0
+                        model.save()
+                    }), displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                }
+            }
+            if Reminders.shared.isDenied {
+                Button("Notifications are off for Curator. Open Settings.") { if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) } }.font(.footnote)
+            } else if day == nil { Text("Pick a day, and Curator tells you which set is next.").font(.footnote).foregroundStyle(Color.quiet) }
         }
     }
 
@@ -87,12 +151,12 @@ struct FeedView: View {
                 if let first = set.photos.first {
                     Button { model.tab = .sets; model.path = [set.id] } label: {
                         tile(first, set).overlay(alignment: .bottomLeading) {
-                            Text("Planned").font(.caption2.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.6)).padding(6)
+                            Text(set.id == model.nextUp?.id ? "Next" : "Planned").font(.caption2.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.6)).padding(6)
                         }
                     }
                     .buttonStyle(.plain)
                     .accessibilityElement()
-                    .accessibilityLabel("\(set.title), planned")
+                    .accessibilityLabel("\(set.title), \(set.id == model.nextUp?.id ? "next to post" : "planned")")
                     .accessibilityAddTraits(.isButton)
                     .draggable(set.id.uuidString)
                     .dropDestination(for: String.self) { dropped, _ in

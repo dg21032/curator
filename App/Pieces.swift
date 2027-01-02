@@ -160,7 +160,7 @@ struct BigButton: ButtonStyle {
             .font(.body.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(Color.paper)
-            .background(Color.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.35), in: .rect(cornerRadius: 14))
+            .background(Color.ink.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.35), in: .rect(cornerRadius: 4))
     }
 }
 
@@ -175,10 +175,10 @@ extension Lens {
         switch self {
         case .blend: "Best match"
         case .story: "Story"
-        case .color: "Color"
-        case .edit: "Edit"
-        case .subject: "Subject"
-        case .moment: "Moment"
+        case .color: "Same colors"
+        case .edit: "Same filter"
+        case .subject: "Same subject"
+        case .moment: "One day"
         }
     }
     var detail: String {

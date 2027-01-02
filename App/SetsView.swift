@@ -5,6 +5,8 @@ import SwiftUI
 struct SetsView: View {
     @Environment(AppModel.self) private var model
     @State private var isChoosing = false
+    /// From Siri or Shortcuts.
+    @State private var words = ""
     @State private var room = Room()
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -37,7 +39,15 @@ struct SetsView: View {
             .navigationDestination(for: UUID.self) { EditorView(id: $0).id($0) }
             .safeAreaInset(edge: .bottom) { bar }
         }
-        .sheet(isPresented: $isChoosing) { MakeSetView() }
+        .sheet(isPresented: $isChoosing) { MakeSetView(words: words) }
+        .onChange(of: Inbox.shared.words, initial: true) { _, new in
+            guard let new else { return }
+            Inbox.shared.words = nil
+            words = new
+            model.tab = .sets
+            isChoosing = true
+        }
+        .onChange(of: isChoosing) { _, on in if !on { words = "" } }
     }
 
     /// Sets nobody asked for, so there's something to look at from the first minute.
@@ -134,7 +144,10 @@ struct SetCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             mosaic
-            PaletteBar(palette: Palette.combined(model.photos(set).map(\.palette)))
+            PaletteBar(palette: Palette.combined(model.photos(set).map { one in
+                let styling = model.styling(for: one.id, in: set)
+                return styling.isPlain ? one.palette : one.palette.map { Swatch(color: styling.apply($0.color), weight: $0.weight) }
+            }))
             VStack(alignment: .leading, spacing: 4) {
                 Text(set.title).font(.wallSmall)
                 Text(detail).font(.subheadline).foregroundStyle(Color.quiet)
@@ -158,11 +171,11 @@ struct SetCard: View {
             let w = (space.size.width - big - gap * CGFloat(columns)) / CGFloat(columns)
             let h = rest.count == 1 ? space.size.height : (space.size.height - gap) / 2
             HStack(spacing: gap) {
-                if let first = ids.first { Photo(id: first, format: .portrait, side: 900, framing: set.format == .portrait ? set.frames?[first] : nil).frame(width: big, height: space.size.height).clipped() }
+                if let first = ids.first { Photo(id: first, format: .portrait, side: 900, styling: model.styling(for: first, in: set), framing: set.format == .portrait ? set.frames?[first] : nil).frame(width: big, height: space.size.height).clipped() }
                 ForEach(0..<columns, id: \.self) { c in
                     VStack(spacing: gap) {
                         ForEach(Array(stride(from: c, to: rest.count, by: columns)), id: \.self) { i in
-                            Photo(id: rest[i], side: 400).frame(width: max(w, 0), height: h).clipped()
+                            Photo(id: rest[i], side: 400, styling: model.styling(for: rest[i], in: set)).frame(width: max(w, 0), height: h).clipped()
                         }
                     }
                 }
@@ -191,7 +204,8 @@ struct MakeSetView: View {
     private let source: [String]?
     @FocusState private var isTyping: Bool
 
-    init(seeds: [String] = [], lens: Lens = .blend, from: String? = nil, source: [String]? = nil) {
+    init(seeds: [String] = [], lens: Lens = .blend, from: String? = nil, source: [String]? = nil, words: String = "") {
+        _text = State(initialValue: words)
         _seeds = State(initialValue: seeds)
         _lens = State(initialValue: lens)
         _count = State(initialValue: lens == .story ? 10 : 8)
@@ -209,7 +223,7 @@ struct MakeSetView: View {
                 Section { kinds } header: { Text("What they share") } footer: { Text(lens.detail + ".") }
                 start
                 Section {
-                    Stepper(value: $count, in: 3...20) { LabeledContent("Photos", value: "Up to \(count)") }
+                    Picker("Photos", selection: $count) { ForEach(SetBuilder.smallest...20, id: \.self) { Text("Up to \($0)").tag($0) } }
                     Picker("Shape", selection: $format) { ForEach(Format.allCases) { Text($0.title).tag($0) } }
                     if !model.feed.isEmpty || !pro.isPro {
                         Toggle(isOn: Binding(get: { fitFeed }, set: { on in if on, !pro.isPro { paywall = .feed } else { fitFeed = on } })) {
@@ -275,7 +289,7 @@ struct MakeSetView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 76)
                     .foregroundStyle(lens == one ? Color.paper : Color.ink)
-                    .background(lens == one ? Color.ink : Color.ink.opacity(0.07), in: .rect(cornerRadius: 12))
+                    .background(lens == one ? Color.ink : Color.ink.opacity(0.07), in: .rect(cornerRadius: 4))
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

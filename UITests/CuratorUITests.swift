@@ -57,7 +57,7 @@ final class CuratorUITests: XCTestCase {
         app.buttons["makeSet"].tap()
         shot("2-new-set")
         app.buttons["Cancel"].tap()
-        makeSet("Color")
+        makeSet("Same colors")
         shot("3-set", after: 5)
         // Move the first photo to the end by dragging it.
         let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-'"))
@@ -94,8 +94,8 @@ final class CuratorUITests: XCTestCase {
         app.buttons["tool-style"].tap()
         app.buttons["look-Film"].tap()
         shot("5-style", after: 4)
-        app.buttons["look-As shot"].tap()
-        let ruler = app.descendants(matching: .any).matching(identifier: "ruler-Copy look").firstMatch
+        app.buttons["look-None"].tap()
+        let ruler = app.descendants(matching: .any).matching(identifier: "ruler-match").firstMatch
         need(ruler, "the ruler")
         ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.7)))
         ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.7)))
@@ -113,10 +113,11 @@ final class CuratorUITests: XCTestCase {
         XCTAssertTrue(app.alerts["Saved to your Curator album"].waitForExistence(timeout: 120))
         app.alerts.buttons["Not yet"].tap()
         back()
-        for kind in ["Edit", "Best match"] { makeSet(kind); back() }
+        for kind in ["Same filter", "Best match"] { makeSet(kind); back() }
         shot("7-sets", after: 4)
         tab("Feed")
         shot("8-feed", after: 4)
+        // Choosing posts needs Apple's picker, so the plan is checked with a feed that's already there.
         tab("Settings")
         shot("9-settings")
     }
@@ -184,17 +185,30 @@ final class CuratorUITests: XCTestCase {
     func testTheFreePlanCountsSaves() {
         start("free", used: 2)
         func save() { app.buttons["export"].firstMatch.tap(); app.buttons["Save to Photos"].firstMatch.tap() }
-        makeSet("Color")
+        makeSet("Same colors")
         for _ in 0..<2 {
             save()
             XCTAssertTrue(app.alerts["Saved to your Curator album"].waitForExistence(timeout: 120))
             app.alerts.buttons["Not yet"].tap()
         }
         back()
-        makeSet("Edit")
+        makeSet("Same filter")
         save()
         XCTAssertTrue(app.staticTexts["Curator Pro"].waitForExistence(timeout: 10))
         shot("pro")
+    }
+
+    /// Sets go above the feed, in the order that suits their covers.
+    func testThePlanForAFeed() {
+        app.launchArguments = ["-plan", "pro", "-show", "feed"]
+        app.launch()
+        let best = app.buttons["bestOrder"]
+        need(best, "the plan", timeout: 120)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ENDSWITH 'next to post'")).firstMatch.exists, "Nothing is next")
+        shot("17-plan", after: 3)
+        best.tap()
+        shot("17-plan-arranged")
+        XCTAssertTrue(app.buttons["Undo"].exists || app.staticTexts["Already in the best order."].exists)
     }
 
     /// Sets are waiting without anyone asking, and opening one keeps it.

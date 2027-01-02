@@ -19,6 +19,7 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     /// False until it's saved or shared for the first time, which is what the free plan counts. Nil in sets from before that,
     /// which were counted when they were made.
     var isCounted: Bool?
+    var caption: String?
     /// Nil in sets from before there was more than `matchEdit`.
     var look: Look?
     /// Crops that were moved by hand.
@@ -38,8 +39,9 @@ struct Saved: Codable {
     var sets: [PhotoSet] = []
     var never: Set<String> = []
     var feed: [String] = []
-    /// Sets that are going to be posted, next one first.
+    /// Sets that are going to be posted, the way a profile will show them: the last one here goes up first.
     var plan: [UUID] = []
+    var postDay: PostDay?
     /// Sets Curator made by itself, and the week it did.
     var ready: [PhotoSet] = []
     var readyWeek: Int?
@@ -57,6 +59,7 @@ struct Saved: Codable {
         never = (try? c.decodeIfPresent(Set<String>.self, forKey: .never)) ?? []
         feed = (try? c.decodeIfPresent([String].self, forKey: .feed)) ?? []
         plan = (try? c.decodeIfPresent([UUID].self, forKey: .plan)) ?? []
+        postDay = try? c.decodeIfPresent(PostDay.self, forKey: .postDay)
         ready = ((try? c.decodeIfPresent([Maybe].self, forKey: .ready)) ?? []).compactMap(\.set)
         readyWeek = try? c.decodeIfPresent(Int.self, forKey: .readyWeek)
     }
@@ -119,6 +122,13 @@ final class AppModel {
         if access == .full || access == .limited { await open() }
     }
 
+    /// From a reminder that was tapped. Waits until the sets are loaded.
+    func openFromOutside() {
+        guard loaded, let id = Reminders.shared.opened else { return }
+        Reminders.shared.opened = nil
+        if set(id) != nil { paywall = nil; tab = .sets; path = [id] }
+    }
+
     private func open() async {
         if !loaded {
             loaded = true
@@ -129,6 +139,8 @@ final class AppModel {
             #endif
             scanner.alsoNeeded = { [weak self] in self.map { Set($0.saved.sets.flatMap(\.photos)).union($0.saved.feed).union($0.saved.ready.flatMap(\.photos)) } ?? [] }
         }
+        remind()
+        openFromOutside()
         scanner.start()
         if getting == nil { getting = Task { await getReady(); getting = nil } }
         #if DEBUG
@@ -145,7 +157,7 @@ final class AppModel {
         if saved.sets.isEmpty { for lens in [Lens.color, .edit, .blend, .moment] { _ = await makeSet(lens: lens, count: 7, format: .portrait) } }
         if page == "feed" { saved.feed = Array(scanner.order.prefix(6)); tab = .feed }
         if page == "browse" || page == "gallery" { tab = .browse }
-        if page == "feed" { saved.plan = saved.sets.prefix(2).map(\.id) }
+        if page == "feed" { saved.plan = saved.sets.prefix(4).map(\.id) }
         if page == "set", let first = saved.sets.last { path = [first.id] }
     }
     #endif
@@ -164,6 +176,7 @@ final class AppModel {
         guard loaded else { return }
         waiting?.cancel()
         Disk.save(saved, "saved")
+        remind()
     }
 
     // MARK: Sets
@@ -305,7 +318,15 @@ final class AppModel {
         await refill(week)
     }
 
-    func newReady() { if getting == nil { getting = Task { await refill(WeeklySets.number(of: Date())); getting = nil } } }
+    func newReady() {
+        guard getting == nil else { return }
+        let before = saved.ready.map(\.id)
+        getting = Task {
+            await refill(WeeklySets.number(of: Date()))
+            getting = nil
+            if saved.ready.map(\.id) == before { problem = "There are no other sets to suggest right now. New photos bring new ones." }
+        }
+    }
     private(set) var isGettingReady = false
 
     private func refill(_ week: Int) async {
@@ -362,6 +383,29 @@ final class AppModel {
         saved.plan.removeAll { $0 == id }
         if on { saved.plan.insert(id, at: 0) }
         save()
+    }
+
+    /// The one right above what's already posted.
+    var nextUp: PhotoSet? { planned.last }
+
+    private func remind() { Reminders.shared.sync(nextUp, saved.postDay, lastPosted: saved.sets.compactMap(\.posted).max()) }
+
+    /// Puts planned sets where their covers go best with their neighbors. False if they already are.
+    func arrangePlan() -> Bool {
+        let sets = planned.filter { $0.photos.first.map { traits[$0] != nil } ?? false }
+        /// The cover the way it will look, with its style.
+        func cover(_ set: PhotoSet) -> PhotoTraits {
+            var t = traits[set.photos[0]]!
+            let styling = styling(for: t.id, in: set)
+            if !styling.isPlain { t.palette = t.palette.map { Swatch(color: styling.apply($0.color), weight: $0.weight) } }
+            return t
+        }
+        let order = FeedOrder.best(sets.map(cover), above: feed.prefix(3).compactMap { traits[$0] })
+        guard order != Array(sets.indices) else { return false }
+        let first = order.map { sets[$0].id }
+        saved.plan = first + saved.plan.filter { !first.contains($0) }
+        save()
+        return true
     }
 
     func movePlanned(_ id: UUID, to target: UUID) {

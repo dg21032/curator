@@ -106,13 +106,11 @@ extension Room {
     /// The same number of columns on each side of the fold, or `narrow` of them when there's no room for two sides.
     func columns(narrow: Int, perSide: Int, spacing: CGFloat, margin: CGFloat) -> [GridItem] {
         guard isWide else { return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: narrow) }
-        func side(_ width: CGFloat) -> [GridItem] {
-            let each = max(0, (width - spacing * CGFloat(perSide - 1)) / CGFloat(perSide))
-            return Array(repeating: GridItem(.fixed(each), spacing: spacing, alignment: .top), count: perSide)
-        }
-        var left = side(middle - Self.gap / 2 - margin)
-        left[perSide - 1].spacing = Self.gap
-        return left + side(width - middle - Self.gap / 2 - margin)
+        // The same width on both sides, so rows line up even when the fold isn't in the middle.
+        let half = min(middle, width - middle) - Self.gap / 2 - margin, each = max(0, (half - spacing * CGFloat(perSide - 1)) / CGFloat(perSide))
+        var all = Array(repeating: GridItem(.fixed(each), spacing: spacing, alignment: .top), count: perSide * 2)
+        all[perSide - 1].spacing = Self.gap + 2 * max(0, max(middle, width - middle) - min(middle, width - middle)) * (middle < width / 2 ? 0 : 0.5)
+        return all
     }
 }
 
