@@ -60,7 +60,7 @@ taps() { # folder for pictures, then test names
   for report in $(find ~/Library/Logs/DiagnosticReports -name 'Curator*.ips' -newer "$out/sha.txt" 2>/dev/null | head -2); do
     grep -oE '"(symbol|sourceFile|sourceLine|type|signal|indicator)" ?: ?("[^"]*"|[0-9]+)' "$report" | head -70 | tr '\n' ' ' >> "$out/crashes.txt"; echo >> "$out/crashes.txt"
   done
-  [ -f "$folder/missing.txt" ] && mv "$folder/missing.txt" "$out/missing.txt"
+  mv "$folder"/missing-*.txt "$out/" 2> /dev/null
   grep -q "TEST EXECUTE SUCCEEDED" test.log
 }
 

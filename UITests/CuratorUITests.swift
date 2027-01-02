@@ -23,7 +23,7 @@ final class CuratorUITests: XCTestCase {
     /// Saves what's on the page as text when something is missing.
     private func need(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 15) {
         if element.waitForExistence(timeout: timeout) { return }
-        if let folder = ProcessInfo.processInfo.environment["SHOTS"] { try? app.debugDescription.write(toFile: folder + "/missing.txt", atomically: true, encoding: .utf8) }
+        if let folder = ProcessInfo.processInfo.environment["SHOTS"] { try? app.debugDescription.write(toFile: folder + "/missing-\(name.suffix(18).filter(\.isLetter)).txt", atomically: true, encoding: .utf8) }
         XCTFail("Missing: \(what)")
     }
 
@@ -117,8 +117,12 @@ final class CuratorUITests: XCTestCase {
         field.typeText("green giraffes in 1999\n")
         app.buttons["findSet"].tap()
         need(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No photos fit'")).firstMatch, "the message that nothing fits", timeout: 30)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["makeSet"].waitForExistence(timeout: 10))
+        app.buttons["makeSet"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "black and white\n")
+        field.typeText("black and white\n")
         need(app.staticTexts["Looking for: black and white"], "what was understood")
         shot("13-words")
         app.buttons["findSet"].tap()
