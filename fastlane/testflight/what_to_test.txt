@@ -1,15 +1,12 @@
-New since the last build:
-- Feed: add sets to a plan, tap "Best order", and turn on a reminder for the day you post.
-- Captions: write one in Sound, and it stays with the set.
-- Arrange: tap + to add any photo by hand. A photo only leaves the set when you let go over "Also fits".
-- Style: "Show original" turns off by itself when you change something.
-- The Sets page shows each set with its style.
-- Siri and Shortcuts: "Make a set in Curator".
-- Much faster start with a big library.
+New:
+- Vibe: choose what your posts should feel like, from 12 feelings or in your own words. Every new set leans that way. Change it in Profile (it was Settings).
+- Editor: tap a photo to open it big. Swipe to the next, double-tap or pinch to zoom, pinch smaller to go back.
+- Select: choose several photos by tapping or sliding, then move, style or remove them together.
+- Style one photo by itself: open it in Style.
+- Buttons for everything that needed a drag: Earlier, Later, Swap, Remove, and plus and minus on the rulers.
 
-From the build before:
-- The new editor: Arrange, Crop, Style and Sound.
-- Copy look: tap the photo you like in Style, and drag to give its light and color to the others.
-- "Ready for you", Story, and starting from up to 6 photos.
-- Prompts like "dog", "rainy France", "last weekend" or "beach without people".
-- Making sets is free. Only saving counts, 3 a week.
+Fixed:
+- Photos are read once. Ones that can't be read were tried again at every launch, and now wait two weeks.
+- Albums, favorites and syncing no longer cause photos to be read again.
+
+Please check: after this version has finished reading once, close Curator and open it again. It shouldn't start over. Profile > Photos shows what was read last time, and why.

@@ -93,7 +93,7 @@ final class CuratorUITests: XCTestCase {
         need(stage, "the photo up close")
         shot("4-open", after: 3)
         app.buttons["action-Later"].tap()
-        need(app.staticTexts["2 of \(number() > 0 ? number() : count + 1)"].exists ? app.staticTexts.firstMatch : app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 of'")).firstMatch, "the photo in second place")
+        need(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 of'")).firstMatch, "the photo in second place")
         app.buttons["action-Swap"].tap()
         shot("4-swap", after: 2)
         app.buttons["closeTray"].tap()

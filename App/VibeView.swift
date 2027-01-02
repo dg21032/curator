@@ -61,7 +61,7 @@ struct VibeView: View {
             .background(Color.paper)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(isFirst ? "Not now" : "Cancel") { if isFirst { model.setVibe(Vibe()) }; dismiss() } } }
             .safeAreaInset(edge: .bottom) {
-                Button(vibe.isEmpty ? "Use no vibe" : "Set my vibe") { model.setVibe(vibe); dismiss() }
+                Button(vibe.isEmpty && !isFirst ? "Use no vibe" : "Set my vibe") { model.setVibe(vibe); dismiss() }
                     .buttonStyle(BigButton()).disabled(isFirst && vibe.isEmpty).accessibilityIdentifier("setVibe")
                     .frame(maxWidth: 600).frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
             }
