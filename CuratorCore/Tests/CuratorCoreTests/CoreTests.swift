@@ -183,7 +183,8 @@ final class CoreTests: XCTestCase {
         let builder = SetBuilder(photos: library())
         let ids = ["warm0", "warm1", "warm2", "warm3"]
         let found = builder.alternatives(for: "warm1", in: ids, lens: .color, excluded: ["warm9"]).map(\.id)
-        XCTAssertTrue(found[0].hasPrefix("warm"))
+        XCTAssertEqual(found.count, 5)
+        XCTAssertTrue(found.allSatisfy { $0.hasPrefix("warm") }, "\(found)") // nothing blue, nothing black and white
         XCTAssertTrue(Set(found).isDisjoint(with: ids + ["warm9"]))
     }
 
