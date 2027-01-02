@@ -46,7 +46,7 @@ struct BoardView: View {
                         }.onEnded { _ in drop() }, including: isFixed ? .none : .all)
                         .onTapGesture {
                             state.selected = state.selected == id && !isFixed ? nil : id
-                            if isFixed, state.adjustment == .match || set.style.match > 0, set.leader != id { edit { $0.lead = id } }
+                            if isFixed, isMarking, set.leader != id { edit { $0.lead = id } }
                         }
                         .accessibilityAction(named: "Move earlier") { move(id, by: -1) }
                         .accessibilityAction(named: "Move later") { move(id, by: 1) }
@@ -65,7 +65,7 @@ struct BoardView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: state.drag == nil)
     }
 
-    private var isMarking: Bool { self.state.adjustment == .match || self.set.style.match > 0 }
+    private var isMarking: Bool { self.state.tool == .style && (self.state.adjustment == .match || self.set.style.match > 0) }
 
     private func tile(_ id: String, number: Int) -> some View {
         Photo(id: id, format: set.format, side: 420, styling: state.isComparing ? nil : model.styling(for: id, in: set), framing: model.framing(for: id, in: set))
