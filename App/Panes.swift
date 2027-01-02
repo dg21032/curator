@@ -38,8 +38,14 @@ extension View {
             .onGeometryChange(for: Room.self) { Room.read($0) } action: { new in
                 room.wrappedValue = new
                 #if DEBUG
-                let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds.width }.max() ?? .infinity
-                if new.width > window + 1 { Analyzer.log.notice("OVERFLOW a page is \(Int(new.width), privacy: .public) wide in a window of \(Int(window), privacy: .public)") }
+                // Measured again after a moment, because a page is still as wide as before while the phone is closing. One that
+                // stays too wide is what broke on a real iPhone Duo, and still fails the run.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.5))
+                    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds.width }.max() ?? .infinity
+                    let now = room.wrappedValue.width
+                    if now > window + 1 { Analyzer.log.notice("OVERFLOW a page is \(Int(now), privacy: .public) wide in a window of \(Int(window), privacy: .public)") }
+                }
                 #endif
             }
     }
