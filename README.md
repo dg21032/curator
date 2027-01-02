@@ -12,6 +12,8 @@ An iPhone app that finds the photos in your library that go together, and puts t
 | Subject, quality, faces, crop | Classification, aesthetics score, face and saliency detection | Apple Vision |
 | Moment | Capture time | Photos |
 
+The scan has two passes. The first takes color, edit and date from the tiny thumbnails Photos keeps ready, which is enough for most sets. The second runs two models on each photo. Labels, faces and crops wait until a photo is in a set. Results are added to a log every few seconds, so closing the app loses nothing. Albums, favorites, star ratings, dates and places come straight from PhotoKit. Trips and people are worked out on the phone, because Apple doesn't share its own.
+
 A set grows from one photo. Each addition has to match everything chosen so far without repeating it, and near-duplicates are removed first. The order starts with the strongest photo, then takes the smoothest path through color and light. "Match the edit" is Reinhard color transfer (2001) in OKLab.
 
 `ContentPrint` takes any model's numbers. Other on-device models we looked at:

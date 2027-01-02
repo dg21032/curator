@@ -7,74 +7,114 @@ import Vision
 
 /// Measures one photo: color and edit with Curator's own code, the rest with the models built into iOS.
 enum Analyzer {
-    static func measure(_ asset: PHAsset) async -> PhotoTraits? {
-        guard let image = await Library.thumbnail(asset, side: 384) else { return nil }
-        // Vision blocks its thread while it works. Swift's own threads are few and shared, and blocking them all stops
-        // everything, so Vision gets a queue of its own.
-        return await withCheckedContinuation { done in
-            queue.async { done.resume(returning: traits(of: image, asset: asset)) }
+    static let log = Logger(subsystem: "com.dg21032.curator", category: "measure")
+    // Waiting on the library and on Vision blocks a thread. Swift's own threads are few and shared, and blocking them all
+    // stops everything, so this work has queues of its own.
+    private static let thumbnails = DispatchQueue(label: "thumbnails", qos: .userInitiated, attributes: .concurrent)
+    private static let models = DispatchQueue(label: "models", qos: .userInitiated, attributes: .concurrent)
+
+    private static func on<T>(_ queue: DispatchQueue, _ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { done in queue.async { done.resume(returning: autoreleasepool(invoking: work)) } }
+    }
+
+    // MARK: Color and edit
+
+    static func look(_ id: String, _ asset: PHAsset?, old: PhotoTraits?) async -> PhotoTraits? {
+        await on(thumbnails) {
+            guard let asset = asset ?? Library.asset(id), let image = Library.tiny(asset), let colors = pixels(image) else { return nil }
+            let new = PhotoTraits(look: colors, id: id, date: asset.creationDate, aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)), modified: asset.modificationDate)
+            guard var old else { return new }
+            old.lookAgain(new)
+            return old
         }
     }
 
-    private static let queue = DispatchQueue(label: "measure", qos: .utility, attributes: .concurrent)
-    private static let log = Logger(subsystem: "com.dg21032.curator", category: "measure")
+    // MARK: What it shows, and how good it is
 
-    private static func traits(of image: CGImage, asset: PHAsset) -> PhotoTraits? {
-        guard let colors = pixels(image) else { return nil }
-        let handler = VNImageRequestHandler(cgImage: image)
-        let print = VNGenerateImageFeaturePrintRequest()
-        let classify = VNClassifyImageRequest()
-        let beauty = VNCalculateImageAestheticsScoresRequest()
-        let faces = VNDetectFaceRectanglesRequest()
-        let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
-        // One at a time, because a request that can't run (some can't in the simulator) would stop the others.
-        for request in [print, classify, beauty, faces, saliency] as [VNRequest] {
+    static func judge(_ id: String, _ asset: PHAsset?, _ old: PhotoTraits?) async -> PhotoTraits? {
+        guard var traits = old, let asset = asset ?? Library.asset(id), let image = await Library.thumbnail(asset, side: 360) else { return old.map(unjudged) }
+        return await on(models) {
+            let handler = VNImageRequestHandler(cgImage: image)
+            let print = VNGenerateImageFeaturePrintRequest(), beauty = VNCalculateImageAestheticsScoresRequest()
+            run([print, beauty], handler)
+            let score = beauty.results?.first
+            let isDull = score?.isUtility ?? false
+            traits.content = print.results?.first.flatMap(numbers)
+            var quality = score?.overallScore ?? 0
+            // Apple also calls a photo "utility" when it only isn't memorable, such as a plain wall. Photographers post
+            // those. So it takes paperwork in the picture to leave one out, and the rest only rank lower.
+            if isDull {
+                let classify = VNClassifyImageRequest()
+                run([classify], handler)
+                traits.isUtility = (classify.results ?? []).contains { $0.confidence > 0.4 && paperwork.contains($0.identifier) }
+                quality -= 0.15
+            }
             #if targetEnvironment(simulator)
-            // The simulator has no Neural Engine.
-            if let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { true } else { false } }) { request.setComputeDevice(cpu, for: .main) }
+            // The simulator's models answer the same for every photo, which would make them all duplicates. A tiny copy of
+            // the picture stands in. tools/vision_check.swift runs the real ones on a Mac.
+            let small = pixels(image, side: 8) ?? []
+            var seed = id.utf8.reduce(UInt64(7)) { $0 &* 31 &+ UInt64($1) }
+            let own = (0..<96).map { _ -> Float in seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Float(seed >> 40) / 16777216 - 0.5 }
+            traits.content = ContentPrint(small.flatMap { [$0.l - 0.5, $0.a * 3, $0.b * 3] } + own)
+            quality = traits.grade.contrast
+            traits.isUtility = false
             #endif
-            let start = Date()
-            do { try handler.perform([request]) } catch { log.error("FAILED \(String(describing: type(of: request)), privacy: .public): \(error.localizedDescription, privacy: .public)") }
-            log.info("TOOK \(String(describing: type(of: request)), privacy: .public) \(Date().timeIntervalSince(start), format: .fixed(precision: 2), privacy: .public)s")
+            traits.quality = quality
+            traits.level = 1
+            return traits
         }
+    }
 
-        let labels = (classify.results ?? []).filter { $0.hasMinimumPrecision(0.7, forRecall: 0.1) }.prefix(6).map(\.identifier)
-        let score = beauty.results?.first
-        // Apple also calls a photo "utility" when it only isn't memorable, such as a plain wall. Photographers post those.
-        // So it takes paperwork in the picture to leave one out, and the rest only rank lower.
-        let isPaperwork = (classify.results ?? []).contains { $0.confidence > 0.4 && paperwork.contains($0.identifier) }
-        let isDull = score?.isUtility ?? false
-        #if DEBUG
-        log.notice("TRAITS \(asset.originalFilename, privacy: .public) score \(score?.overallScore ?? -9, privacy: .public) utility \(isDull, privacy: .public) paperwork \(isPaperwork, privacy: .public) print \(print.results?.first?.elementCount ?? 0, privacy: .public) labels \(labels.joined(separator: " "), privacy: .public)")
-        #endif
-        let found = (faces.results ?? []).filter { $0.confidence > 0.5 }
-        // Crops keep faces first, then whatever draws the eye. Vision counts from the bottom left.
-        var focus = CGPoint(x: 0.5, y: 0.5)
-        if let first = found.first {
-            let all = found.reduce(first.boundingBox) { $0.union($1.boundingBox) }
-            focus = CGPoint(x: all.midX, y: 1 - all.midY)
-        } else if let object = saliency.results?.first?.salientObjects?.max(by: { $0.confidence < $1.confidence }) {
-            focus = CGPoint(x: object.boundingBox.midX, y: 1 - object.boundingBox.midY)
+    /// A photo whose picture is only in iCloud keeps its colors, and isn't tried again.
+    private static func unjudged(_ traits: PhotoTraits) -> PhotoTraits {
+        var t = traits
+        t.level = 1
+        return t
+    }
+
+    // MARK: What it's called, and where to crop
+
+    static func detail(_ id: String, _ asset: PHAsset?, _ old: PhotoTraits?) async -> PhotoTraits? {
+        guard var traits = old, let asset = asset ?? Library.asset(id), let image = await Library.thumbnail(asset, side: 360) else { return old }
+        return await on(models) {
+            let handler = VNImageRequestHandler(cgImage: image)
+            let classify = VNClassifyImageRequest(), faces = VNDetectFaceRectanglesRequest(), saliency = VNGenerateAttentionBasedSaliencyImageRequest()
+            run([classify, faces, saliency], handler)
+            traits.labels = (classify.results ?? []).filter { $0.hasMinimumPrecision(0.7, forRecall: 0.1) }.prefix(6).map(\.identifier)
+            let found = (faces.results ?? []).filter { $0.confidence > 0.5 }
+            traits.faces = found.count
+            // Crops keep faces first, then whatever draws the eye. Vision counts from the bottom left.
+            if let first = found.first {
+                let all = found.reduce(first.boundingBox) { $0.union($1.boundingBox) }
+                traits.focusX = Float(all.midX)
+                traits.focusY = Float(1 - all.midY)
+            } else if let object = saliency.results?.first?.salientObjects?.max(by: { $0.confidence < $1.confidence }) {
+                traits.focusX = Float(object.boundingBox.midX)
+                traits.focusY = Float(1 - object.boundingBox.midY)
+            }
+            traits.level = 2
+            return traits
         }
-        var content = print.results?.first.flatMap(numbers)
-        var beautyScore = score?.overallScore ?? 0
+    }
+
+    static func hasFace(_ image: CGImage) async -> Bool {
+        await on(models) {
+            let faces = VNDetectFaceRectanglesRequest()
+            run([faces], VNImageRequestHandler(cgImage: image))
+            return (faces.results ?? []).contains { $0.confidence > 0.5 }
+        }
+    }
+
+    /// Together, because Vision prepares the picture once for all of them. If one can't run, the others still get a turn.
+    private static func run(_ requests: [VNRequest], _ handler: VNImageRequestHandler) {
         #if targetEnvironment(simulator)
-        // The simulator's models answer the same for every photo, which would make them all duplicates. A tiny copy of the
-        // picture stands in. tools/vision_check.swift runs the real ones on a Mac.
-        let small = pixels(image, side: 8) ?? []
-        var seed = asset.localIdentifier.utf8.reduce(UInt64(7)) { $0 &* 31 &+ UInt64($1) }
-        let own = (0..<96).map { _ -> Float in seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Float(seed >> 40) / 16777216 - 0.5 }
-        content = ContentPrint(small.flatMap { [$0.l - 0.5, $0.a * 3, $0.b * 3] } + own)
-        beautyScore = Grade(pixels: colors).contrast
+        // The simulator has no Neural Engine.
+        if let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { true } else { false } }) { requests.forEach { $0.setComputeDevice(cpu, for: .main) } }
         #endif
-        return PhotoTraits(
-            id: asset.localIdentifier, date: asset.creationDate,
-            aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)),
-            palette: Palette.extract(from: colors), grade: Grade(pixels: colors),
-            content: content, labels: Array(labels),
-            quality: min(1, beautyScore + (asset.isFavorite ? 0.3 : 0) - (isDull ? 0.15 : 0)), isUtility: isDull && isPaperwork,
-            faces: found.count, focusX: Float(focus.x), focusY: Float(focus.y)
-        )
+        do { try handler.perform(requests) } catch {
+            log.error("FAILED together: \(error.localizedDescription, privacy: .public)")
+            for request in requests where request.results == nil { try? handler.perform([request]) }
+        }
     }
 
     private static let paperwork: Set<String> = ["document", "printed_page", "receipt", "screenshot", "handwriting", "whiteboard", "chart", "diagram", "newspaper", "menu", "credit_card", "currency", "book", "ticket", "map"]
@@ -96,16 +136,5 @@ enum Analyzer {
             return true
         }
         return drawn ? PhotoTraits.colors(rgba: bytes) : nil
-    }
-}
-
-private extension PHAsset {
-    /// Only for the log of a test on sample photos.
-    var originalFilename: String {
-        #if DEBUG
-        PHAssetResource.assetResources(for: self).first?.originalFilename ?? ""
-        #else
-        ""
-        #endif
     }
 }

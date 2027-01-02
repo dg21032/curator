@@ -42,6 +42,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: { UIColorName: Paper }
         NSPhotoLibraryUsageDescription: Curator looks through your photos on this iPhone to find ones that go together, and saves finished sets to an album. Your photos are never uploaded.
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: [com.dg21032.curator.scan, com.dg21032.curator.finish]
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
   CuratorUITests:

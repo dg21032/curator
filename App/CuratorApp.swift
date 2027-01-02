@@ -3,6 +3,8 @@ import SwiftUI
 @main
 struct CuratorApp: App {
     @State private var model = AppModel()
+
+    init() { Scanner.register() }
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -14,7 +16,7 @@ struct CuratorApp: App {
         }
         .onChange(of: phase, initial: true) { _, now in
             if now == .active { model.becameActive() }
-            if now == .background { model.save() }
+            if now == .background { model.save(); model.scanner.leave() }
         }
     }
 }
@@ -30,6 +32,7 @@ struct RootView: View {
             case .limited, .full:
                 TabView(selection: $model.tab) {
                     Tab("Sets", systemImage: "square.stack", value: AppModel.Page.sets) { SetsView() }
+                    Tab("Browse", systemImage: "photo.on.rectangle.angled", value: AppModel.Page.browse) { BrowseView() }
                     Tab("Feed", systemImage: "square.grid.3x3", value: AppModel.Page.feed) { FeedView() }
                     Tab("Settings", systemImage: "gearshape", value: AppModel.Page.settings) { SettingsView() }
                 }

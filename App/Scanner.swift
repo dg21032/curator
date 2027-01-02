@@ -1,0 +1,379 @@
+import BackgroundTasks
+import CuratorCore
+import Observation
+import Photos
+import UIKit
+
+/// Measures the library in two passes. The first takes color, edit and date from tiny thumbnails, which is enough for most
+/// sets. The second runs two models on each photo. Labels, faces and crops wait until a photo is in a set.
+@MainActor
+@Observable
+final class Scanner {
+    static let shared = Scanner()
+
+    private(set) var traits: [String: PhotoTraits] = [:]
+    /// What Photos already knows, without opening a picture. Newest first.
+    private(set) var order: [String] = []
+    @ObservationIgnored private(set) var facts: [String: Facts] = [:]
+    /// Kept, because looking each one up again takes longer than reading its thumbnail.
+    @ObservationIgnored private var assets: [String: PHAsset] = [:]
+    private(set) var looked = 0
+    private(set) var judged = 0
+    private(set) var isScanning = false
+    /// Photos a second in each pass, measured on this iPhone.
+    private(set) var lookRate = UserDefaults.standard.double(forKey: "lookRate")
+    private(set) var judgeRate = UserDefaults.standard.double(forKey: "judgeRate")
+    private(set) var isFinishing = false
+
+    struct Facts { var isFavorite: Bool; var rating: Int }
+
+    @ObservationIgnored private let log = TraitLog(file: URL.applicationSupportDirectory.appendingPathComponent("traits.log"))
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var scan: Task<Void, Never>?
+    @ObservationIgnored private var unsaved: [String: PhotoTraits] = [:]
+    @ObservationIgnored private var savedAt = Date()
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var unreadable: Set<String> = []
+    /// Photos someone is waiting for.
+    @ObservationIgnored private var first: [String] = []
+    @ObservationIgnored private var watcher: LibraryWatcher?
+
+    var total: Int { order.count }
+    var isDone: Bool { !order.isEmpty && judged >= total }
+
+    // MARK: Scanning
+
+    /// Safe to call at any time. It continues wherever the last scan stopped.
+    func start() {
+        guard scan == nil else { return }
+        scan = Task {
+            await load()
+            await refresh()
+            isScanning = looked < total || judged < total
+            await pass(.look)
+            await pass(.judge)
+            await flush()
+            isScanning = false
+            #if DEBUG
+            if judged >= total, total > 0 { try? Data().write(to: URL.applicationSupportDirectory.appendingPathComponent("scanned")) }
+            #endif
+            await People.shared.find(in: order)
+            scan = nil
+        }
+        if watcher == nil { watcher = LibraryWatcher { [weak self] in self?.restart() } }
+    }
+
+    func stop() async {
+        scan?.cancel()
+        await scan?.value
+        await flush()
+    }
+
+    /// Something was added, deleted or edited.
+    private func restart() {
+        Task {
+            await stop()
+            start()
+        }
+    }
+
+    private func load() async {
+        if loading == nil {
+            loading = Task {
+                let log = log
+                let old = URL.applicationSupportDirectory.appendingPathComponent("traits.plist")
+                let found = await Task.detached { () -> [String: PhotoTraits] in
+                    var (known, written) = log.load()
+                    // The first version kept one big file.
+                    if known.isEmpty, let all = Disk.load([PhotoTraits].self, "traits") {
+                        known = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                        written = .max
+                    }
+                    if written > known.count * 2 + 200, (try? log.rewrite(Array(known.values))) != nil { try? FileManager.default.removeItem(at: old) }
+                    return known
+                }.value
+                traits = found
+            }
+        }
+        await loading?.value
+    }
+
+    /// Reads the list of photos and what Photos knows about them. Quick, because no picture is opened.
+    private func refresh() async {
+        let (ids, assets, facts, edited) = await Task.detached { () -> ([String], [String: PHAsset], [String: Facts], [String: Date]) in
+            var ids: [String] = [], assets: [String: PHAsset] = [:], facts: [String: Facts] = [:], edited: [String: Date] = [:]
+            for asset in Library.photos() {
+                ids.append(asset.localIdentifier)
+                assets[asset.localIdentifier] = asset
+                var rating = 0
+                if #available(iOS 27, *) { rating = asset.rating.rawValue }
+                if asset.isFavorite || rating > 0 { facts[asset.localIdentifier] = Facts(isFavorite: asset.isFavorite, rating: rating) }
+                if asset.hasAdjustments { edited[asset.localIdentifier] = asset.modificationDate }
+            }
+            return (ids, assets, facts, edited)
+        }.value
+        self.facts = facts
+        self.assets = assets
+        order = ids
+        let here = Set(ids)
+        if traits.keys.contains(where: { !here.contains($0) }) { traits = traits.filter { here.contains($0.key) } }
+        // Photos edited since they were measured need a new look.
+        stale = Set(edited.compactMap { id, date in
+            guard let old = traits[id]?.modified else { return nil }
+            return date > old.addingTimeInterval(1) ? id : nil
+        })
+        count()
+    }
+
+    @ObservationIgnored private var stale: Set<String> = []
+
+    private func count() {
+        looked = order.count(where: { traits[$0] != nil || unreadable.contains($0) })
+        judged = order.count(where: { traits[$0]?.isJudged ?? unreadable.contains($0) })
+    }
+
+    private enum Pass { case look, judge }
+
+    private func needs(_ id: String, _ pass: Pass) -> Bool {
+        if unreadable.contains(id) { return false }
+        switch pass {
+        case .look: return traits[id] == nil || stale.contains(id)
+        case .judge: return traits[id].map { !$0.isJudged } ?? false
+        }
+    }
+
+    private func pass(_ pass: Pass) async {
+        if Task.isCancelled { return }
+        let all = ScanOrder.order(order, favorites: Set(facts.keys))
+        var at = 0
+        var twins: [String] = []
+        let began = Date()
+        var done = 0, shown = Date()
+        var batch: [(String, PhotoTraits?)] = []
+
+        func next() -> String? {
+            while let id = first.first {
+                first.removeFirst()
+                if needs(id, pass), !busy.contains(id) { return id }
+            }
+            while at < all.count {
+                let id = all[at]
+                at += 1
+                if needs(id, pass), !busy.contains(id) { return id }
+            }
+            return nil
+        }
+        func show() {
+            for (id, t) in batch {
+                if let t { traits[id] = t; unsaved[id] = t; stale.remove(id) } else { unreadable.insert(id) }
+            }
+            batch = []
+            shown = Date()
+            count()
+            if unsaved.count >= 400 || Date().timeIntervalSince(savedAt) > 4 { Task { await flush() } }
+        }
+
+        let neighbors = pass == .judge ? Dictionary(uniqueKeysWithValues: zip(order.dropFirst(), order)) : [:]
+        await withTaskGroup(of: (String, PhotoTraits?).self) { group in
+            func add() -> Bool {
+                while let id = next() {
+                    if pass == .judge, let t = traits[id], let near = neighbors[id], let twin = traits[near], twin.isJudged, twin.content != nil, t.isTwin(of: twin) {
+                        var copy = t
+                        copy.copyJudgment(of: twin)
+                        traits[id] = copy
+                        unsaved[id] = copy
+                        twins.append(id)
+                        continue
+                    }
+                    busy.insert(id)
+                    let old = traits[id], asset = assets[id]
+                    group.addTask { (id, pass == .look ? await Analyzer.look(id, asset, old: old) : await Analyzer.judge(id, asset, old)) }
+                    return true
+                }
+                return false
+            }
+            // Thumbnails are mostly waiting on the library, so more at once helps. The models share one chip, so it doesn't.
+            for _ in 0..<(pass == .look ? 6 : 2) where !add() { break }
+            while let one = await group.next() {
+                busy.remove(one.0)
+                batch.append(one)
+                done += 1
+                if Date().timeIntervalSince(shown) > 0.4 || group.isEmpty { show() }
+                if Task.isCancelled { continue } // let the ones in progress finish
+                // A hot phone gets a rest.
+                if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { try? await Task.sleep(for: .seconds(1)) }
+                _ = add()
+            }
+            show()
+        }
+        let seconds = Date().timeIntervalSince(began)
+        if done >= 30, seconds > 0.5 {
+            let rate = Double(done) / seconds
+            if pass == .look { lookRate = rate; UserDefaults.standard.set(rate, forKey: "lookRate") } else { judgeRate = rate; UserDefaults.standard.set(rate, forKey: "judgeRate") }
+            Analyzer.log.notice("SCAN \(pass == .look ? "look" : "judge", privacy: .public) \(done, privacy: .public) photos \(seconds, format: .fixed(precision: 1), privacy: .public)s twins \(twins.count, privacy: .public)")
+        }
+    }
+
+    @ObservationIgnored private var busy: Set<String> = []
+
+    /// Adds what's new to the file.
+    func flush() async {
+        await saving?.value
+        guard !unsaved.isEmpty else { return }
+        let new = Array(unsaved.values), log = log
+        unsaved = [:]
+        savedAt = Date()
+        saving = Task.detached(priority: .utility) { try? log.add(new) }
+        await saving?.value
+    }
+
+    // MARK: On demand
+
+    /// Moves these to the front of the line.
+    func prioritize(_ ids: [String]) { first = ids.filter { needs($0, .look) || needs($0, .judge) } }
+
+    /// Measures exactly these photos now, for a set somebody is waiting for. Color first, then the models until time runs out.
+    func prepare(_ ids: [String], seconds: Double, progress: (Int) -> Void = { _ in }) async {
+        await load()
+        let end = Date().addingTimeInterval(seconds)
+        await each(ids.filter { needs($0, .look) }, at: 6, until: .distantFuture, progress: progress) { id, asset, old in await Analyzer.look(id, asset, old: old) }
+        await each(ids.filter { needs($0, .judge) }, at: 2, until: end) { id, asset, old in await Analyzer.judge(id, asset, old) }
+        await flush()
+    }
+
+    /// Labels, faces and crops for the photos of a finished set.
+    func detail(_ ids: [String]) async {
+        await each(ids.filter { traits[$0]?.isDetailed == false }, at: 3, until: Date().addingTimeInterval(8)) { id, asset, old in await Analyzer.detail(id, asset, old) }
+        await flush()
+    }
+
+    private func each(_ ids: [String], at once: Int, until end: Date, progress: (Int) -> Void = { _ in }, work: @escaping @Sendable (String, PHAsset?, PhotoTraits?) async -> PhotoTraits?) async {
+        var waiting = ids.makeIterator()
+        var done = 0
+        await withTaskGroup(of: (String, PhotoTraits?).self) { group in
+            func add() {
+                guard Date() < end, let id = waiting.next() else { return }
+                let old = traits[id], asset = assets[id]
+                group.addTask { (id, await work(id, asset, old)) }
+            }
+            for _ in 0..<once { add() }
+            var batch: [(String, PhotoTraits)] = []
+            while let (id, t) = await group.next() {
+                if let t { batch.append((id, t)) }
+                done += 1
+                if batch.count >= 12 || group.isEmpty {
+                    for (id, t) in batch { traits[id] = t; unsaved[id] = t }
+                    batch = []
+                    progress(done)
+                }
+                add()
+            }
+            for (id, t) in batch { traits[id] = t; unsaved[id] = t }
+        }
+        count()
+    }
+
+    /// What the set builder works with. Favorites and stars count toward how good a photo is.
+    func photos(_ ids: [String]? = nil) -> [PhotoTraits] {
+        (ids ?? order).compactMap { id in
+            guard var t = traits[id] else { return nil }
+            if let f = facts[id] { t.quality += (f.isFavorite ? 0.3 : 0) + (f.rating > 0 ? Float(f.rating - 3) * 0.2 : 0) }
+            return t
+        }
+    }
+
+    // MARK: In the background
+
+    nonisolated static let overnight = "com.dg21032.curator.scan"
+    nonisolated static let finish = "com.dg21032.curator.finish"
+
+    /// Has to run before the app finishes launching.
+    nonisolated static func register() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: overnight, using: .main) { task in
+            MainActor.assumeIsolated { shared.run(task) }
+        }
+        if #available(iOS 26, *) {
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: finish, using: .main) { task in
+                MainActor.assumeIsolated { shared.run(task) }
+            }
+        }
+    }
+
+    /// Asks iOS for time while the phone charges. iOS decides when, and whether.
+    func planOvernight() {
+        let request = BGProcessingTaskRequest(identifier: Self.overnight)
+        request.requiresExternalPower = true
+        request.earliestBeginDate = Date().addingTimeInterval(isDone ? 12 * 3600 : 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    var canFinishInBackground: Bool {
+        if #available(iOS 26, *) { return !isFinishing && isScanning && total - judged > 60 }
+        return false
+    }
+
+    /// Keeps going after someone leaves the app, with iOS showing the progress. Only from a tap, as Apple requires.
+    func finishInBackground() {
+        guard #available(iOS 26, *) else { return }
+        let request = BGContinuedProcessingTaskRequest(identifier: Self.finish, title: "Looking at your photos", subtitle: "\(judged.formatted()) of \(total.formatted())")
+        request.strategy = .fail
+        do { try BGTaskScheduler.shared.submit(request); isFinishing = true } catch { isFinishing = false }
+    }
+
+    private func run(_ task: BGTask) {
+        let work = Task {
+            if Library.access == .authorized || Library.access == .limited {
+                start()
+                while scan != nil, !Task.isCancelled {
+                    report(task)
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            if Task.isCancelled { await stop() } else { report(task) }
+            isFinishing = false
+            planOvernight()
+            task.setTaskCompleted(success: !Task.isCancelled)
+        }
+        task.expirationHandler = { work.cancel() }
+    }
+
+    private func report(_ task: BGTask) {
+        guard #available(iOS 26, *), let task = task as? BGContinuedProcessingTask else { return }
+        // Both passes count, so the bar moves from the start.
+        task.progress.totalUnitCount = Int64(max(total * 2, 1))
+        task.progress.completedUnitCount = Int64(looked + judged)
+        task.updateTitle("Looking at your photos", subtitle: "\(judged.formatted()) of \(total.formatted())")
+    }
+
+    /// A little time to save when the app closes.
+    func leave() {
+        planOvernight()
+        let id = UIApplication.shared.beginBackgroundTask(expirationHandler: nil)
+        Task {
+            await flush()
+            UIApplication.shared.endBackgroundTask(id)
+        }
+    }
+}
+
+/// Tells when photos are added, deleted or edited, at most every few seconds.
+private final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver {
+    private let changed: @MainActor () -> Void
+    @MainActor private var waiting: Task<Void, Never>?
+
+    init(changed: @escaping @MainActor () -> Void) {
+        self.changed = changed
+        super.init()
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    func photoLibraryDidChange(_ change: PHChange) {
+        Task { @MainActor in
+            waiting?.cancel()
+            waiting = Task {
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { changed() }
+            }
+        }
+    }
+}

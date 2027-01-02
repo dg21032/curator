@@ -1,7 +1,6 @@
-First build. Please try:
-- Make a set of each kind. Do the photos look like they belong together?
-- Start from a photo you like and see what it finds.
-- Swap, reorder, and save a set to Photos.
-- Slide "Match the edit" and see if the photos look closer without looking wrong.
-- Songs: do they suit the mood?
-Subscriptions in TestFlight are free test purchases.
+Faster scanning, and a new Browse tab:
+- Sets by color, edit or day work as soon as colors are read, long before the whole scan is done.
+- Browse: favorites, star ratings, trips and albums. Open one and tap "Make a set from this".
+- People (iOS 27): turn it on in Browse, then name who you see.
+- During a scan, tap "Finish while I do something else" and leave the app.
+- Settings shows how many photos a second your iPhone reads.

@@ -40,7 +40,7 @@ struct FeedView: View {
             guard !ids.isEmpty else { return }
             model.saved.feed = ids
             model.save()
-            Task { await model.measureNow(ids) }
+            Task { await model.scanner.prepare(ids, seconds: 10) }
         }
     }
 

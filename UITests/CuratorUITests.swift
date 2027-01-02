@@ -79,6 +79,26 @@ final class CuratorUITests: XCTestCase {
         shot("9-settings")
     }
 
+    /// Browse shows what Photos knows, and a set made from an album only has photos from it.
+    func testASetFromAnAlbum() {
+        start("pro")
+        tab("Browse")
+        let album = app.descendants(matching: .any).matching(identifier: "gallery").matching(NSPredicate(format: "label BEGINSWITH 'Studio'")).firstMatch
+        for _ in 0..<5 where !(album.waitForExistence(timeout: 5) && album.isHittable) { app.swipeUp() }
+        shot("10-browse")
+        XCTAssertTrue(app.staticTexts["Trips"].exists || app.staticTexts["Albums"].exists)
+        album.tap()
+        let make = app.buttons["makeFromThis"]
+        XCTAssertTrue(make.waitForExistence(timeout: 15))
+        shot("11-album", after: 3)
+        make.tap()
+        XCTAssertTrue(app.buttons["findSet"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Studio, 10'")).firstMatch.exists)
+        app.buttons["findSet"].tap()
+        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from the album")
+        shot("12-album-set", after: 3)
+    }
+
     /// The free plan stops at 3 sets a week and opens the Pro page.
     func testTheFreePlanStopsAtThree() {
         start("free")

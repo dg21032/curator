@@ -92,8 +92,10 @@ def main():
     day = datetime.datetime(2026, 5, 3, 17, 10)
     for n, (name, draw, how) in enumerate(looks):
         r = np.random.default_rng(100 + n); img = finish(draw(r), r, **how)
-        pic = Image.fromarray((img * 255).astype("uint8")); when = day + datetime.timedelta(days=n * 5 if name != "sea" else 60, hours=n % 5)
+        pic = Image.fromarray((img * 255).astype("uint8")); when = day + datetime.timedelta(days=n * 5 if name not in ("sea", "fog") else 62 + (n % 3), hours=n % 7)
         exif = Image.Exif(); stamp = when.strftime("%Y:%m:%d %H:%M:%S"); exif[306] = stamp; exif.get_ifd(0x8769)[36867] = stamp
+        lat, lon = (38.7, -9.1) if name in ("sea", "fog") else (40.7, -74.0) # one trip, and the rest at home
+        gps = exif.get_ifd(0x8825); gps[1] = "N" if lat > 0 else "S"; gps[2] = (abs(lat), 0.0, 0.0); gps[3] = "E" if lon > 0 else "W"; gps[4] = (abs(lon), 0.0, 0.0)
         pic.save(out / f"{n:02d}-{name}.jpg", quality=82, exif=exif)
     icon()
 

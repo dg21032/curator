@@ -41,17 +41,17 @@ vision() { # the real models, on this Mac, with the samples, the simulator's own
 ready() { # installs the app and lets it measure the sample photos first, because that keeps every core of this small Mac busy
   xcrun simctl terminate "$D" $BUNDLE_ID 2> /dev/null; xcrun simctl uninstall "$D" $BUNDLE_ID 2> /dev/null
   xcrun simctl install "$D" build/Build/Products/Debug-iphonesimulator/Curator.app; xcrun simctl privacy "$D" grant photos $BUNDLE_ID
-  limit 60 xcrun simctl launch "$D" $BUNDLE_ID -plan pro > /dev/null
+  limit 60 xcrun simctl launch "$D" $BUNDLE_ID -plan pro -sampleAlbums YES > /dev/null
   local data; data=$(xcrun simctl get_app_container "$D" $BUNDLE_ID data)
   for i in $(seq 90); do
-    if [ -f "$data/Library/Application Support/traits.plist" ]; then note "PHOTOS MEASURED"; timings; xcrun simctl terminate "$D" $BUNDLE_ID; return; fi
+    if [ -f "$data/Library/Application Support/scanned" ]; then note "PHOTOS MEASURED"; timings; xcrun simctl terminate "$D" $BUNDLE_ID; return; fi
     # What the app is doing, if it's taking long.
     [ "$i" = 15 ] && { sample "$(pgrep -x Curator | head -1)" 3 -mayDie 2> /dev/null | head -150 > "$out/sample.txt"; ps -Ao pcpu,comm -r | head -12 >> "$out/sample.txt"; }
     sleep 4
   done
   note "PHOTOS NOT MEASURED"; timings
 }
-timings() { limit 60 xcrun simctl spawn "$D" log show --last 8m --info --debug --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "(TRAITS|TOOK|FAILED) .*" | sort | head -260 > "$out/vision.txt"; }
+timings() { limit 60 xcrun simctl spawn "$D" log show --last 8m --info --debug --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "(SCAN|FAILED) .*" | sort | head -260 > "$out/vision.txt"; }
 taps() { # folder for pictures, then test names
   local folder=$1; shift; mkdir -p "$folder"; local only=(); for t in "$@"; do only+=("-only-testing:CuratorUITests/CuratorUITests/$t"); done
   xcrun simctl keychain "$D" reset; ready
@@ -73,11 +73,11 @@ duo() { # folder for pictures
   show() { limit 60 xcrun simctl launch --terminate-running-process "$D" $BUNDLE_ID -plan pro -show "$1" > /dev/null; sleep "${2:-8}"; }
   snap() { fold screenshot "$to/$1.png"; xcrun simctl spawn "$D" launchctl list | grep -q "UIKitApplication:$BUNDLE_ID" || gone="$gone $1"; }
   xcrun simctl terminate "$D" $BUNDLE_ID 2> /dev/null; show sets 25
-  for s in set sets feed; do show $s; snap "closed-$s"; done
+  for s in set sets browse feed; do show $s; snap "closed-$s"; done
   fold open --wait; fold orient portrait; sleep 3
-  for s in set sets feed; do show $s; snap "book-$s"; fold 100; sleep 3; snap "book-half-$s"; fold open; sleep 1; done
+  for s in set sets browse feed; do show $s; snap "book-$s"; fold 100; sleep 3; snap "book-half-$s"; fold open; sleep 1; done
   fold orient landscape-left; sleep 3
-  for s in set sets; do show $s; fold 100; sleep 3; snap "propped-$s"; fold open; sleep 1; done
+  for s in set browse; do show $s; fold 100; sleep 3; snap "propped-$s"; fold open; sleep 1; done
   # The same page through opening and closing, without starting again.
   fold orient portrait; sleep 2; show set; fold close --wait; sleep 3; snap fold-1-closed; fold open --wait; sleep 3; snap fold-2-open
   note "DUO DONE"; [ -z "$gone" ] || { echo "DUO: the app wasn't running for$gone" >> "$out/result.txt"; return 1; }
@@ -105,14 +105,14 @@ while :; do
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
       vision
-      taps "$out/shots" testASetFromStartToFinish testTheFreePlanStopsAtThree && passed=1
+      taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testTheFreePlanStopsAtThree && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       duo "$out/shots/duo" || passed=""
     fi
     if [ -n "$passed" ] && echo "$message" | grep -qF "[store]"; then
       mkdir -p "$RUNNER_TEMP/store/APP_IPHONE_DUO"; n=0
       for s in closed-sets closed-set book-sets book-feed; do n=$((n + 1)); cp "$out/shots/duo/$s.png" "$RUNNER_TEMP/store/APP_IPHONE_DUO/$n-$s.png"; done
-      xcrun simctl shutdown all; phone "iPhone 17 Pro Max"; taps "$RUNNER_TEMP/store/APP_IPHONE_67" testASetFromStartToFinish testTheFreePlanStopsAtThree || note "STORE PICTURES INCOMPLETE"
+      xcrun simctl shutdown all; phone "iPhone 17 Pro Max"; taps "$RUNNER_TEMP/store/APP_IPHONE_67" testASetFromStartToFinish testASetFromAnAlbum testTheFreePlanStopsAtThree || note "STORE PICTURES INCOMPLETE"
       # Apple refuses see-through pictures, so they become JPEGs.
       for f in "$RUNNER_TEMP"/store/*/*.png; do sips -s format jpeg -s formatOptions 95 "$f" --out "${f%.png}.jpg" > /dev/null && rm "$f"; done
     fi

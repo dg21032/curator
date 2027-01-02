@@ -27,7 +27,7 @@ struct Saved: Codable {
 @Observable
 final class AppModel {
     enum Access { case unknown, denied, limited, full }
-    enum Page: Hashable { case sets, feed, settings }
+    enum Page: Hashable { case sets, browse, feed, settings }
 
     let pro = ProStore()
     private(set) var access = Access.unknown
@@ -38,23 +38,20 @@ final class AppModel {
     /// Shown on the New set page, which covers the alert above.
     var notFound: String?
 
-    private(set) var traits: [String: PhotoTraits] = [:]
-    private(set) var total = 0
-    private(set) var isReading = false
+    let scanner = Scanner.shared
+    var traits: [String: PhotoTraits] { scanner.traits }
     private(set) var isMaking = false
     private(set) var weekly = WeeklySets()
     var saved = Saved()
 
-    @ObservationIgnored private var order: [String] = []
-    @ObservationIgnored private var unreadable: Set<String> = []
-    @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var loaded = false
 
     /// Enough photos to choose from before the first set.
     static let enough = 24
 
-    var measured: Int { min(traits.count, total) }
-    var isReady: Bool { measured >= SetBuilder.smallest && (measured >= Self.enough || !isReading) }
+    var isReady: Bool { scanner.looked >= SetBuilder.smallest && (scanner.looked >= Self.enough || !scanner.isScanning) }
+    /// Counts up while a set from an album or a trip gets its photos ready.
+    private(set) var preparing: (done: Int, of: Int)?
     var setsLeft: Int? { pro.isPro ? nil : weekly.left() }
 
     /// Opens the Pro page once the sheet in front has closed. iOS drops it otherwise.
@@ -93,59 +90,22 @@ final class AppModel {
             loaded = true
             weekly = Keychain.load(WeeklySets.self, "weekly") ?? WeeklySets()
             saved = Disk.load(Saved.self, "saved") ?? Saved()
-            let known = await Task.detached { Disk.load([PhotoTraits].self, "traits") ?? [] }.value
-            traits = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         }
-        read()
+        scanner.start()
         #if DEBUG
         await showForPictures()
         #endif
     }
 
-    /// Measures whatever is new, newest first. Stops and starts freely.
-    func read() {
-        guard reading == nil else { return }
-        reading = Task {
-            defer { reading = nil; isReading = false }
-            let assets = await Task.detached { Library.photos() }.value
-            let ids = Set(assets.map(\.localIdentifier))
-            order = assets.map(\.localIdentifier)
-            total = assets.count
-            traits = traits.filter { ids.contains($0.key) }
-            let new = assets.filter { traits[$0.localIdentifier] == nil && !unreadable.contains($0.localIdentifier) }
-            guard !new.isEmpty else { return }
-            isReading = true
-            await withTaskGroup(of: (String, PhotoTraits?).self) { group in
-                // A few at a time keeps the phone cool.
-                var waiting = new.makeIterator()
-                for _ in 0..<3 {
-                    if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
-                }
-                var found: [(String, PhotoTraits?)] = []
-                var sinceSave = 0
-                while let one = await group.next() {
-                    if Task.isCancelled { return }
-                    found.append(one)
-                    if let asset = waiting.next() { group.addTask { (asset.localIdentifier, await Analyzer.measure(asset)) } }
-                    // The screen updates every few photos. Every single one would be wasted work in a big library.
-                    guard found.count >= 8 || group.isEmpty else { continue }
-                    for (id, t) in found { if let t { traits[id] = t } else { unreadable.insert(id) } }
-                    sinceSave += found.count
-                    found = []
-                    if sinceSave >= 500 { sinceSave = 0; saveTraits() }
-                }
-            }
-            saveTraits()
-        }
-    }
-
     #if DEBUG
     /// Opens a page with sample sets in it, for pictures: -show set, sets or feed.
     func showForPictures() async {
+        if UserDefaults.standard.bool(forKey: "sampleAlbums") { await Library.makeSampleAlbums() }
         guard let page = UserDefaults.standard.string(forKey: "show") else { return }
-        while !isReady || isReading { try? await Task.sleep(for: .seconds(0.3)) }
+        while !isReady || !scanner.isDone { try? await Task.sleep(for: .seconds(0.3)) }
         if saved.sets.isEmpty { for lens in [Lens.color, .edit, .blend, .moment] { _ = await makeSet(lens: lens, count: 7, format: .portrait) } }
-        if page == "feed" { saved.feed = Array(order.prefix(6)); tab = .feed }
+        if page == "feed" { saved.feed = Array(scanner.order.prefix(6)); tab = .feed }
+        if page == "browse" { tab = .browse }
         if page == "set", let first = saved.sets.last { path = [first.id] }
     }
     #endif
@@ -157,15 +117,10 @@ final class AppModel {
         Disk.save(saved, "saved")
     }
 
-    private func saveTraits() {
-        let all = Array(traits.values)
-        Task.detached(priority: .utility) { Disk.save(all, "traits") }
-    }
-
     // MARK: Sets
 
     private var builder: SetBuilder {
-        SetBuilder(photos: order.compactMap { traits[$0] })
+        SetBuilder(photos: scanner.photos())
     }
 
     /// Posted photos don't come back, and neither do the ones someone turned down.
@@ -178,21 +133,27 @@ final class AppModel {
         saved.sets.filter { $0.posted != nil }.sorted { $0.posted! > $1.posted! }.compactMap(\.photos.first) + saved.feed
     }
 
-    func makeSet(lens: Lens, count: Int, format: Format, seed: String? = nil, fitFeed: Bool = false) async -> PhotoSet? {
+    func makeSet(lens: Lens, count: Int, format: Format, seed: String? = nil, source: [String]? = nil, fitFeed: Bool = false) async -> PhotoSet? {
         guard !isMaking else { return nil }
         guard setsLeft != 0 else { return nil }
         notFound = nil
         isMaking = true
         defer { isMaking = false }
-        if let seed { await measureNow([seed]) }
+        if let seed { await scanner.prepare([seed], seconds: 5) }
+        if let source {
+            preparing = (0, source.count)
+            await scanner.prepare(source, seconds: 12) { preparing = ($0, source.count) }
+            preparing = nil
+        }
         let request = SetRequest(lens: lens, count: count, seed: seed, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
                                  feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], roll: UInt64(Date().timeIntervalSince1970 * 10))
-        let builder = self.builder
+        let builder = source.map { ids in SetBuilder(photos: scanner.photos(ids + (seed.map { ids.contains($0) ? [] : [$0] } ?? []))) } ?? self.builder
         guard let built = await Task.detached(priority: .userInitiated, operation: { builder.build(request) }).value else {
             notFound = seed == nil ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
                 : "Nothing else in your library goes with that photo closely enough. Try another kind of match."
             return nil // nothing found, nothing counted
         }
+        await scanner.detail(built.ids)
         let set = PhotoSet(title: Words.title(for: built.ids.compactMap { traits[$0] }, lens: lens), lens: lens, photos: built.ids, match: built.match, format: format)
         saved.sets.insert(set, at: 0)
         if !pro.isPro {
@@ -201,15 +162,6 @@ final class AppModel {
         }
         save()
         return set
-    }
-
-    /// Measures photos someone picked by hand, if their turn hasn't come yet.
-    func measureNow(_ ids: [String]) async {
-        for id in ids where traits[id] == nil {
-            guard let asset = Library.asset(id), let found = await Analyzer.measure(asset) else { continue }
-            traits[id] = found
-            if !order.contains(id) { order.append(id) }
-        }
     }
 
     func set(_ id: UUID) -> PhotoSet? { saved.sets.first { $0.id == id } }

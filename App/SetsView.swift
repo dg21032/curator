@@ -18,7 +18,7 @@ struct SetsView: View {
         NavigationStack(path: $model.path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if model.isReading { ReadingLine() }
+                    if model.scanner.isScanning { ReadingLine() }
                     if model.saved.sets.isEmpty { empty }
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
                         ForEach(model.saved.sets) { set in
@@ -40,8 +40,8 @@ struct SetsView: View {
     private var empty: some View {
         // In a wide page this stays on one side of the fold.
         VStack(alignment: .leading, spacing: 14) {
-            SortingTiles(isSorted: !model.isReading).frame(height: room.isShort ? 120 : 220).animation(.spring(duration: 1.3), value: model.isReading)
-            if model.total == 0, !model.isReading {
+            SortingTiles(isSorted: model.isReady).frame(height: room.isShort ? 120 : 220).animation(.spring(duration: 1.3), value: model.isReady)
+            if model.scanner.total == 0, !model.scanner.isScanning {
                 Text("No photos yet").font(.wall)
                 Text("Curator can't see any photos. If you gave it only a few, add more in Settings.").foregroundStyle(.secondary)
             } else {
@@ -55,20 +55,12 @@ struct SetsView: View {
     }
 
     private var bar: some View {
-        // The button never crosses the fold: in a wide page it's on the right, and the count is on the left.
-        let layout = room.isWide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 8))
-        return layout {
-            if room.isWide { countLine.padding(.horizontal, 20).frame(width: room.middle, alignment: .leading) }
+        SplitBar(room: room) { countLine } button: {
             Button("Make a set") { if model.setsLeft == 0 { model.paywall = .sets } else { isChoosing = true } }
                 .buttonStyle(BigButton())
                 .disabled(!model.isReady)
                 .accessibilityIdentifier("makeSet")
-                .padding(.horizontal, 20)
-            if !room.isWide { countLine }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(.bar)
     }
 
     @ViewBuilder
@@ -86,9 +78,14 @@ private struct ReadingLine: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let scanner = model.scanner
+        let isFirst = scanner.looked < scanner.total
         VStack(alignment: .leading, spacing: 6) {
-            ProgressView(value: Double(model.measured), total: Double(max(model.total, 1)))
-            Text("Looked at \(model.measured.formatted()) of \(model.total.formatted()) photos").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            ProgressView(value: Double(isFirst ? scanner.looked : scanner.judged), total: Double(max(scanner.total, 1)))
+            Text(isFirst ? "Reading colors: \(scanner.looked.formatted()) of \(scanner.total.formatted())" : "Looking closer: \(scanner.judged.formatted()) of \(scanner.total.formatted()). You can already make sets.")
+                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            if scanner.canFinishInBackground { Button("Finish while I do something else") { scanner.finishInBackground() }.font(.footnote.weight(.medium)).buttonStyle(.bordered) }
+            if scanner.isFinishing { Text("You can leave Curator now. It keeps going.").font(.footnote) }
         }
         .padding(.horizontal, 20)
     }
@@ -154,12 +151,16 @@ struct MakeSetView: View {
     @State private var picked: PhotosPickerItem?
     @State private var fitFeed = false
     var seed: String?
+    /// The name and photos of an album, trip or person to choose from.
+    var from: String?
+    var source: [String]?
 
     private var start: String? { picked?.itemIdentifier ?? seed }
 
     var body: some View {
         NavigationStack {
             Form {
+                if let from, let source { Section { LabeledContent("From", value: "\(from), \(source.count.formatted()) photos") } }
                 Section("What they share") {
                     ForEach(Lens.allCases) { one in
                         Button { lens = one } label: {
@@ -214,14 +215,15 @@ struct MakeSetView: View {
                 if let problem = model.notFound { Text(problem).font(.subheadline).multilineTextAlignment(.center) }
                 Button {
                     Task {
-                        let set = await model.makeSet(lens: lens, count: count, format: format, seed: start, fitFeed: fitFeed)
+                        let set = await model.makeSet(lens: lens, count: count, format: format, seed: start, source: source, fitFeed: fitFeed)
                         guard let set else { return }
                         dismiss()
                         model.tab = .sets
                         model.path = [set.id]
                     }
                 } label: {
-                    if model.isMaking { ProgressView().tint(Color.paper) } else { Text("Find a set") }
+                    if let preparing = model.preparing, preparing.done < preparing.of { Text("Looking at \(preparing.done) of \(preparing.of)").monospacedDigit() }
+                    else if model.isMaking { ProgressView().tint(Color.paper) } else { Text("Find a set") }
                 }
                 .buttonStyle(BigButton())
                 .disabled(model.isMaking)

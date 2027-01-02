@@ -27,6 +27,18 @@ enum Library {
 
     // MARK: Pictures
 
+    /// The smallest thumbnail, which Photos keeps ready. Waits for it, so never call this on the main thread.
+    static func tiny(_ asset: PHAsset) -> CGImage? {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .fastFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = false
+        options.isSynchronous = true
+        var found: CGImage?
+        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 96, height: 96), contentMode: .aspectFill, options: options) { image, _ in found = image?.cgImage }
+        return found
+    }
+
     /// A small picture for measuring, without downloading anything from iCloud.
     static func thumbnail(_ asset: PHAsset, side: CGFloat) async -> CGImage? {
         if let sharp = await request(asset, side: side, mode: .highQualityFormat, network: false) { return sharp.cgImage }
