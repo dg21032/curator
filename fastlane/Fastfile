@@ -301,7 +301,8 @@ platform :ios do
         relationships: { appStoreVersionLocalization: link.("appStoreVersionLocalizations", page) } } }))["data"]["id"]
       old = must.(call.("Get", "v1/appScreenshotSets/#{set}/appScreenshots"))["data"].map { |x| x["id"] }
       old.each { |x| must.(call.("Delete", "v1/appScreenshots/#{x}")) } # only this lane puts pictures here
-      shown = %w[3-set 7-sets 2-new-set 4-swap 6-songs 8-feed].map { |n| "#{folder}/#{n}.png" }.select { |f| File.exist?(f) }
+      # No song pictures, because the covers belong to other people.
+      shown = size == "APP_IPHONE_DUO" ? Dir["#{folder}/*.jpg"].sort : %w[7-sets 3-set 2-new-set 4-swap 8-feed].map { |n| "#{folder}/#{n}.jpg" }.select { |f| File.exist?(f) }
       shown.each do |file|
         bytes = File.binread(file)
         shot = must.(call.("Post", "v1/appScreenshots", { data: { type: "appScreenshots", attributes: { fileName: File.basename(file), fileSize: bytes.bytesize },
@@ -337,7 +338,7 @@ platform :ios do
     places = must.(call.("Get", "v2/appAvailabilities/#{app}/territoryAvailabilities?include=territory&limit=200"))["data"]
              .select { |t| t["attributes"]["available"] }.map { |t| t["relationships"]["territory"]["data"]["id"] }
     everywhere = { data: places.map { |t| { type: "territories", id: t } } }
-    picture = File.expand_path("../results/store/APP_IPHONE_67/pro.png", __dir__)
+    picture = File.expand_path("../results/store/APP_IPHONE_67/pro.jpg", __dir__)
     note = "Opens from Settings > See Curator Pro, or after the 3 free sets of a week are used."
     # Puts the picture on something being sold, unless Apple already took it.
     show = lambda do |type, owner, name, item|
@@ -345,7 +346,7 @@ platform :ios do
       next if old && old["attributes"]["assetDeliveryState"]["state"] != "FAILED"
       must.(call.("Delete", "v1/#{type}/#{old['id']}")) if old
       bytes = File.binread(picture)
-      shot = make.("v1/#{type}", type, { fileName: "pro.png", fileSize: bytes.bytesize }, { name => owner })
+      shot = make.("v1/#{type}", type, { fileName: "pro.jpg", fileSize: bytes.bytesize }, { name => owner })
       shot["attributes"]["uploadOperations"].each do |part|
         uri = URI(part["url"])
         request = Net::HTTP.const_get(part["method"].capitalize).new(uri, part["requestHeaders"].to_h { |h| [h["name"], h["value"]] })

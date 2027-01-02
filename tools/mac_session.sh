@@ -108,7 +108,11 @@ while :; do
       duo "$out/shots/duo" || passed=""
     fi
     if [ -n "$passed" ] && echo "$message" | grep -qF "[store]"; then
+      mkdir -p "$RUNNER_TEMP/store/APP_IPHONE_DUO"; n=0
+      for s in closed-sets closed-set book-sets book-feed; do n=$((n + 1)); cp "$out/shots/duo/$s.png" "$RUNNER_TEMP/store/APP_IPHONE_DUO/$n-$s.png"; done
       xcrun simctl shutdown all; phone "iPhone 17 Pro Max"; taps "$RUNNER_TEMP/store/APP_IPHONE_67" testASetFromStartToFinish testTheFreePlanStopsAtThree || note "STORE PICTURES INCOMPLETE"
+      # Apple refuses see-through pictures, so they become JPEGs.
+      for f in "$RUNNER_TEMP"/store/*/*.png; do sips -s format jpeg -s formatOptions 95 "$f" --out "${f%.png}.jpg" > /dev/null && rm "$f"; done
     fi
     sips -Z 1100 "$out"/shots/*.png "$out"/shots/duo/*.png > /dev/null 2>&1
   else
