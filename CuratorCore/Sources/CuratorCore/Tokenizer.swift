@@ -30,6 +30,9 @@ public final class Tokenizer: Sendable {
     /// How common a whole word is in English picture captions, lower is more common. Nil for words that aren't.
     func rank(_ word: String) -> Int? { numbers[word + "</w>"] }
 
+    /// Plenty of right words aren't in the list, like peonies, so only very common words are ever suggested.
+    private static let common = 12_000
+
     /// The most common word one slip away from a misspelled one: a letter missing, added, wrong, or two switched.
     public func corrected(_ word: String) -> String? {
         let c = Array(word)
@@ -40,12 +43,12 @@ public final class Tokenizer: Sendable {
         var best: (word: String, rank: Int)?
         func look(_ letters: [Character]) {
             let one = String(letters)
-            if let r = rank(one), r < (best?.rank ?? .max) { best = (one, r) }
+            if let r = rank(one), r < (best?.rank ?? Self.common) { best = (one, r) }
         }
         for i in c.indices {
             var less = c; less.remove(at: i); look(less)
             if i + 1 < c.count { var turned = c; turned.swapAt(i, i + 1); look(turned) }
-            for a in alphabet where a != c[i] { var other = c; other[i] = a; look(other) }
+            if c.count > 5 { for a in alphabet where a != c[i] { var other = c; other[i] = a; look(other) } }
         }
         for i in 0...c.count { for a in alphabet { var more = c; more.insert(a, at: i); look(more) } }
         return best?.word

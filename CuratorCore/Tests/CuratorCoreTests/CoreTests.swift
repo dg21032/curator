@@ -526,7 +526,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(wish("black and white").light, [.mono])
         XCTAssertEqual(wish("not in France").score(colored, spot: at(48.85, 2.3), meanings: [:]), 0); XCTAssertEqual(wish("not in France").score(colored, spot: at(40.7, -74), meanings: [:]), 1)
         // Right words stay as they are.
-        for word in ["poodles", "peonies", "macarons", "puddles", "canoes", "saris"] { XCTAssertEqual(wish(word).phrase, word) }
+        for word in ["poodles", "puddles", "canoes", "macarons", "peonies", "brutalism", "gondola"] { XCTAssertEqual(wish(word).phrase, word) }
         for (text, thing) in [("thanksgiving turkey", "thanksgiving turkey"), ("china plates", "china plates"), ("boston terrier", "boston terrier"), ("guinea pig", "guinea pig")] { XCTAssertEqual(wish(text).places, [], text); XCTAssertEqual(wish(text).phrase, thing) }
         XCTAssertEqual(wish("turkey").places.count, 1); XCTAssertEqual(wish("china last summer").places.count, 1); XCTAssertEqual(wish("sunset in turkey").places.count, 1)
         XCTAssertFalse(wish("road trip in the US").wantsPeople); XCTAssertEqual(wish("road trip in the US").places.map(\.name), ["USA"])

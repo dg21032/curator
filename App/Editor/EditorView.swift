@@ -99,9 +99,9 @@ struct EditorView: View {
             Button("Mark as posted") { model.change(id) { $0.posted = Date() } }
             Button("Not yet", role: .cancel) {}
         } message: { Text("The photos are in order and newest in your library. Posted photos won't be suggested again.") }
-        .confirmationDialog("Matching the edit is part of Pro", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { way in
+        .confirmationDialog("Evening out the looks is part of Pro", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { way in
             Button("See Pro") { model.paywall = .matchEdit }
-            Button("Export without matching") { run(set, way) }
+            Button("Export without it") { run(set, way) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("Your order, crops and other adjustments are always included.") }
     }

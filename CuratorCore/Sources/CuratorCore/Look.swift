@@ -26,7 +26,7 @@ extension Look {
     /// Places to start. Everything in them can still be moved.
     public static let starts: [(name: String, look: Look)] = [
         ("As shot", Look()),
-        ("Matched", Look(match: 0.8)),
+        ("Even", Look(match: 0.8)),
         ("Film", Look(match: 0.6, warmth: 0.2, contrast: -0.1, fade: 0.45, color: -0.12)),
         ("Golden", Look(match: 0.5, warmth: 0.55, contrast: 0.1, color: 0.1)),
         ("Cold", Look(match: 0.5, warmth: -0.5, contrast: 0.15, color: -0.2)),

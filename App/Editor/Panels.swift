@@ -87,20 +87,23 @@ struct StylePanel: View {
             if showsAll {
                 ForEach(EditorState.Adjustment.allCases) { ruler($0) }
             } else {
-                Choices(all: EditorState.Adjustment.allCases.map { ($0, $0.rawValue) }, current: state.adjustment, marked: Set(EditorState.Adjustment.allCases.filter { set.style[keyPath: $0.path] != 0 })) { state.adjustment = $0 }
+                Choices(all: EditorState.Adjustment.allCases.map { ($0, $0.title) }, current: state.adjustment, marked: Set(EditorState.Adjustment.allCases.filter { set.style[keyPath: $0.path] != 0 })) { state.adjustment = $0 }
                 ruler(state.adjustment)
             }
             if set.style.match > 0, !pro.isPro {
-                Button { model.paywall = .matchEdit } label: { Text("Matching is a preview. Saving it is part of Pro.").font(Kit.text(13, .footnote)).underline().foregroundStyle(Kit.steel) }
+                Button { model.paywall = .matchEdit } label: { Text("Evening out is a preview here. Saving it is part of Pro.").font(Kit.text(13, .footnote)).underline().foregroundStyle(Kit.steel) }
             }
         }
     }
 
     private func ruler(_ one: EditorState.Adjustment) -> some View {
-        Ruler(name: one.rawValue.capitalized, value: value(one), range: one.range) {
+        VStack(alignment: .leading, spacing: 6) {
+        Ruler(name: one.title, value: value(one), range: one.range) {
             guard let look = state.live else { return }
             state.live = nil
             edit { $0.style = look }
+        }
+        Text(one.detail).font(Kit.text(13, .footnote)).foregroundStyle(Kit.steel)
         }
     }
 }

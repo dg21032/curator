@@ -94,6 +94,17 @@ final class EditorState {
     enum Adjustment: String, CaseIterable, Identifiable {
         case match, warmth, contrast, fade, color
         var id: String { rawValue }
+        var title: String { self == .match ? "Even out" : rawValue.capitalized }
+        /// What moving it does, in a line.
+        var detail: String {
+            switch self {
+            case .match: "Brings photos that were edited differently closer to one look."
+            case .warmth: "Left is cooler, right is warmer."
+            case .contrast: "Left is softer, right is punchier."
+            case .fade: "Lifts the blacks, like a print that saw some sun."
+            case .color: "All the way left is black and white."
+            }
+        }
         var range: ClosedRange<Float> { self == .match || self == .fade ? 0...1 : -1...1 }
         var path: WritableKeyPath<Look, Float> {
             switch self {

@@ -62,7 +62,8 @@ final class CuratorUITests: XCTestCase {
         // Move the first photo to the end by dragging it.
         let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-'"))
         need(tiles.firstMatch, "the board")
-        let count = tiles.count
+        func number() -> Int { Int(tiles.firstMatch.label.split(separator: " ").last ?? "") ?? 0 }
+        let count = number()
         let first = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo 1 of'")).firstMatch, last = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Photo \(count) of")).firstMatch
         let moved = first.identifier, end = last.frame
         first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.01, thenDragTo: last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: 400, thenHoldForDuration: 0.3)
@@ -80,7 +81,7 @@ final class CuratorUITests: XCTestCase {
             shot("4-spares", after: 2)
             spare.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.01, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: 400, thenHoldForDuration: 0.3)
             Thread.sleep(forTimeInterval: 1)
-            XCTAssertEqual(tiles.count, count + 1, "The photo wasn't added")
+            XCTAssertEqual(number(), count + 1, "The photo wasn't added")
         }
         app.buttons["tool-crop"].tap()
         let stage = app.descendants(matching: .any)["stage"]
@@ -93,7 +94,7 @@ final class CuratorUITests: XCTestCase {
         app.buttons["tool-style"].tap()
         app.buttons["look-Film"].tap()
         shot("5-style", after: 4)
-        let ruler = app.descendants(matching: .any)["ruler-Match"]
+        let ruler = app.descendants(matching: .any)["ruler-Even out"]
         need(ruler, "the ruler")
         ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.7)))
         XCTAssertEqual(ruler.value as? String, "100", "The ruler didn't move")
