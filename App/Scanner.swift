@@ -123,7 +123,7 @@ final class Scanner {
         let here = Set(ids)
         if traits.keys.contains(where: { !here.contains($0) }) { traits = traits.filter { here.contains($0.key) } }
         let known = spots, list = ids.compactMap { assets[$0] }
-        (spots, here, commonPlaces) = await Task.detached { () -> ([String: Spot], Set<Spot>, [String]) in
+        (self.spots, self.here, self.commonPlaces) = await Task.detached { () -> ([String: Spot], Set<Spot>, [String]) in
             let atlas = Atlas.shared
             var found: [String: Spot] = [:], all: [(id: String, date: Date, spot: Spot?)] = []
             for asset in list {
