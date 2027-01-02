@@ -128,16 +128,19 @@ public enum Palette {
     private static let hueWeight: Float = 2.5
 
     private static func oneWay(_ x: [Swatch], _ y: [Swatch]) -> Float {
-        var total: Float = 0
+        var total: Float = 0, weight: Float = 0
         for s in x {
             var best = Float.infinity
             for t in y {
                 let l = s.color.l - t.color.l, a = (s.color.a - t.color.a) * hueWeight, b = (s.color.b - t.color.b) * hueWeight
                 best = min(best, l * l + a * a + b * b)
             }
-            total += best.squareRoot() * s.weight
+            // A red cup on a white wall is a red picture, so color counts for more than its area.
+            let w = s.weight * (1 + 10 * min(s.color.chroma, 0.2))
+            total += best.squareRoot() * w
+            weight += w
         }
-        return total
+        return weight > 0 ? total / weight : 1
     }
 
     private static func merge(_ swatches: [Swatch], closerThan limit: Float) -> [Swatch] {

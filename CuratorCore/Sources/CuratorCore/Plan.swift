@@ -1,24 +1,40 @@
 import Foundation
 
-/// The free plan's weekly sets. Swapping, reordering and saving are never counted.
+/// The free plan's weekly sets. Making, swapping and styling are never counted, only the first time a set is saved or shared.
 public struct WeeklySets: Codable, Equatable, Sendable {
     public static let free = 3
 
     public private(set) var week: Date?
+    /// The week's place in the calendar, so flying west on a Monday doesn't start another one.
+    private var number: Int?
     public private(set) var used = 0
 
     public init() {}
 
-    /// Weeks start on Monday everywhere, so traveling doesn't change them.
-    public static func start(of date: Date, calendar base: Calendar = .current) -> Date {
+    private static func monday(_ base: Calendar) -> Calendar {
         var calendar = base
         calendar.firstWeekday = 2
-        return calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? date
+        calendar.minimumDaysInFirstWeek = 4
+        return calendar
+    }
+
+    /// Weeks start on Monday everywhere, so traveling doesn't change them.
+    public static func start(of date: Date, calendar: Calendar = .current) -> Date { monday(calendar).dateInterval(of: .weekOfYear, for: date)?.start ?? date }
+
+    /// Counts up by one each week.
+    public static func number(of date: Date, calendar: Calendar = .current) -> Int {
+        let c = monday(calendar)
+        let day = c.dateComponents([.year, .month, .day], from: start(of: date, calendar: calendar))
+        var plain = Calendar(identifier: .gregorian)
+        plain.timeZone = TimeZone(secondsFromGMT: 0)!
+        return Int(((plain.date(from: day)?.timeIntervalSince1970 ?? 0) / 604_800).rounded(.down))
     }
 
     public func left(on date: Date = Date(), calendar: Calendar = .current) -> Int {
-        guard let week, Self.start(of: date, calendar: calendar) <= week else { return Self.free } // a new week
-        return max(0, Self.free - used)
+        guard let week else { return Self.free }
+        let then = number ?? Self.number(of: week, calendar: calendar), now = Self.number(of: date, calendar: calendar)
+        // A week back is somebody traveling, or trying. Much further back means the clock was wrong when it was counted.
+        return now == then || now == then - 1 ? max(0, Self.free - used) : Self.free
     }
 
     public func renews(after date: Date = Date(), calendar: Calendar = .current) -> Date {
@@ -26,12 +42,12 @@ public struct WeeklySets: Codable, Equatable, Sendable {
     }
 
     public mutating func use(on date: Date = Date(), calendar: Calendar = .current) {
-        let now = Self.start(of: date, calendar: calendar)
-        if let week, now <= week {
-            used += 1
-        } else {
-            week = now
+        if left(on: date, calendar: calendar) == Self.free, used > 0 || week == nil {
+            week = Self.start(of: date, calendar: calendar)
+            number = Self.number(of: date, calendar: calendar)
             used = 1
+        } else {
+            used += 1
         }
     }
 }

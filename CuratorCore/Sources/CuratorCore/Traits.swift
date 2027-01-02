@@ -101,10 +101,14 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
 
     /// Takes a new look at an edited photo and keeps everything that an edit doesn't change.
     public mutating func lookAgain(_ new: PhotoTraits) {
+        modified = new.modified
+        // Adding a photo to an album changes its date too.
+        if aspect == new.aspect, palette == new.palette, grade == new.grade { return }
+        if abs(aspect - new.aspect) > 0.01 { reading = nil } // cropped, so it may show something else
         palette = new.palette
         grade = new.grade
         aspect = new.aspect
-        modified = new.modified
+        if let level { self.level = min(level, 1) } else { level = 1 } // where to crop is looked up again
     }
 
     /// Shots seconds apart that look the same don't each need the models. Slightly worse, so the measured one wins.

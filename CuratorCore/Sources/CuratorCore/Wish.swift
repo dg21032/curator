@@ -11,7 +11,7 @@ public struct Wish: Sendable, Equatable {
 
         var labels: Set<String> {
             switch self {
-            case .rainy: ["umbrella", "storm", "thunderstorm", "poncho"]
+            case .rainy: ["storm", "thunderstorm", "poncho"] // no umbrella, which is mostly a parasol
             case .stormy: ["storm", "thunderstorm", "lightning"]
             case .cloudy: ["cloudy", "storm", "haze"]
             case .foggy: ["haze"]
@@ -29,7 +29,16 @@ public struct Wish: Sendable, Equatable {
     public private(set) var months: Set<Int> = []
     public private(set) var monthName: String?
     public private(set) var years: Set<Int> = []
+    /// Days, for "yesterday" or "last winter".
+    public private(set) var span: DateInterval?
+    public private(set) var spanName: String?
     public private(set) var wantsPeople = false
+    /// What must not be in the photo: "beach without people".
+    public private(set) var avoided: [String] = []
+    /// Something was typed, and none of it means anything here.
+    public private(set) var isUnclear = false
+    /// Words in an alphabet the phrase model can't read.
+    public private(set) var isForeign = false
     public private(set) var places: [NamedPlace] = []
     public private(set) var weather: [Weather] = []
     /// What's left without places and dates, in the order it was typed, for the phrase model: "dog in the snow".
@@ -37,14 +46,24 @@ public struct Wish: Sendable, Equatable {
     /// Words about what's in the photo.
     public private(set) var subjects: [String] = []
 
-    public var isEmpty: Bool { colors.isEmpty && light.isEmpty && hours.isEmpty && months.isEmpty && years.isEmpty && subjects.isEmpty && !wantsPeople && places.isEmpty && weather.isEmpty }
+    public var isEmpty: Bool { colors.isEmpty && light.isEmpty && hours.isEmpty && months.isEmpty && years.isEmpty && subjects.isEmpty && !wantsPeople && places.isEmpty && weather.isEmpty && span == nil && avoided.isEmpty }
     /// Asks for a time or a place and nothing that has to be in the picture, so the closest photos there are will do.
-    public var isLoose: Bool { subjects.isEmpty && (!places.isEmpty || !years.isEmpty || !months.isEmpty) }
+    public var isLoose: Bool { subjects.isEmpty && (!places.isEmpty || !years.isEmpty || !months.isEmpty || span != nil || !avoided.isEmpty) }
 
     /// `here` is where the person's photos were taken. It helps tell places from ordinary words.
     public init(_ text: String, here: Set<Spot> = [], now: Date = Date(), calendar: Calendar = .current) {
         let typed = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
-        let (found, left) = Atlas.shared.places(in: typed, here: here)
+        var (kept, without) = Self.split(typed)
+        avoided = without
+        kept = Self.joined(kept)
+        var (found, left) = Atlas.shared.places(in: kept, here: here)
+        // Anything that isn't a word or a place may be a slip: "sunest", "itlay".
+        let fixes = Dictionary(left.compactMap { word in Self.isKnown(word) ? nil : Tokenizer.shared.corrected(word).map { (word, $0) } }, uniquingKeysWith: { first, _ in first })
+        if !fixes.isEmpty {
+            kept = kept.map { fixes[$0] ?? $0 }
+            (found, left) = Atlas.shared.places(in: kept, here: here)
+        }
+        let typed = kept
         places = found
         var words = left
         let all = " " + words.joined(separator: " ") + " "
@@ -55,26 +74,36 @@ public struct Wish: Sendable, Equatable {
             return true
         }
         let year = calendar.component(.year, from: now)
+        if let (phrase, days) = Self.days(all, now: now, calendar: calendar), take(phrase) {
+            span = days
+            spanName = phrase
+            if phrase == "last night" { hours = [18, 19, 20, 21, 22, 23]; timeName = "night" }
+            if phrase == "tonight" { hours = [18, 19, 20, 21, 22, 23]; timeName = "night" }
+        }
         if take("last year") { years.insert(year - 1) }
         if take("this year") { years.insert(year) }
         for season in Self.seasons {
             for (phrase, offset) in [("last \(season.name)", -1), ("this \(season.name)", 0), (season.name, nil as Int?)] where months.isEmpty && take(phrase) {
-                months = season.months
-                monthName = season.name
-                // "Last summer" is the newest one that's over.
+                // "Last summer" is the newest one that's over, and "this summer" the newest that has begun. Winter takes its
+                // January from the next year.
                 if let offset {
-                    let month = calendar.component(.month, from: now), isOver = month > (season.months.max() ?? 12)
-                    years.insert(offset == 0 ? year : isOver ? year : year - 1)
+                    let all = (-2...1).compactMap { Self.season(season.months, year: year + $0, calendar: calendar) }
+                    if let one = all.last(where: { offset == 0 ? $0.start <= now : $0.end <= now }) { span = one; spanName = phrase }
+                } else {
+                    months = season.months
+                    monthName = season.name
                 }
             }
         }
         for phrase in ["black and white", "b w", "monochrome", "grayscale", "greyscale"] where take(phrase) { light.append(.mono); break }
+        if take("low light") || take("low key") { light.append(.dark) }
+        if take("high key") { light.append(.bright) }
         for (phrase, name, range) in Self.times where take(phrase) {
             hours.formUnion(range)
             if timeName == nil { timeName = name }
             if phrase == "golden hour" { light.append(.warm) }
         }
-        for (i, month) in Self.months.enumerated() where take(month) || (month != "may" && take(String(month.prefix(3)))) {
+        for (i, month) in Self.months.enumerated() where take(month) || (month != "may" && month != "march" && take(String(month.prefix(3)))) {
             months.insert(i + 1)
             monthName = month.capitalized
         }
@@ -84,9 +113,92 @@ public struct Wish: Sendable, Equatable {
             else if let n = Int(word), (1990...year + 1).contains(n) { years.insert(n) }
             else if let l = Self.lights[word] { if !light.contains(l) { light.append(l) } }
             else if let color = Self.colors[word] { if !colors.contains(color) { colors.append(color) } }
-            else if Self.people.contains(word) { wantsPeople = true; subjects.append(word) }
-            else if word.count > 2, !Self.filler.contains(word), !subjects.contains(word) { subjects.append(word) }
+            else if Self.people.contains(word) { wantsPeople = true; if !subjects.contains(word) { subjects.append(word) } }
+            else if word.count > 1 || !word.allSatisfy(\.isASCII), !Self.small.contains(word), !Self.filler.contains(word), !subjects.contains(word) { subjects.append(word) }
         }
+        // "Me" and "us" are for whoever is in the picture.
+        if wantsPeople, phrase.isEmpty { phrase = "a person" }
+        isForeign = subjects.contains { word in !word.contains { $0.isASCII } && word.contains(where: \.isLetter) }
+        isUnclear = isEmpty && text.contains { $0.isLetter || $0.isNumber }
+    }
+
+    // MARK: Reading
+
+    /// Everything after "no", "not" or "without", up to a word that starts something else.
+    private static func split(_ typed: [String]) -> (kept: [String], avoided: [String]) {
+        var kept: [String] = [], avoided: [String] = [], now: [String] = [], isOut = false
+        func close() { if !now.isEmpty { avoided.append(now.joined(separator: " ")); now = [] } }
+        for word in typed {
+            if ["no", "not", "without", "except", "excluding", "minus", "non"].contains(word) { close(); isOut = true; continue }
+            if isOut {
+                if ["in", "at", "on", "with", "but", "from", "during", "by", "last", "this"].contains(word) { close(); isOut = false }
+                else if ["and", "or", "any"].contains(word) { close(); continue }
+                else if ["just", "only", "too", "very", "the", "a", "an", "my"].contains(word) { continue }
+                else { now.append(word); continue }
+            }
+            kept.append(word)
+        }
+        close()
+        return (kept, avoided)
+    }
+
+    /// "French bulldog" isn't a bulldog in France, so the two words stay together and out of the places.
+    private static func joined(_ words: [String]) -> [String] {
+        var all: [String] = [], i = 0
+        while i < words.count {
+            if i + 1 < words.count, things.contains(words[i + 1]), words[i].count > 4, ["an", "sh", "se", "ch", "ek", "ss", "ic"].contains(where: words[i].hasSuffix) {
+                all.append(words[i] + " " + words[i + 1])
+                i += 2
+            } else {
+                all.append(words[i])
+                i += 1
+            }
+        }
+        return all
+    }
+    private static let things: Set<String> = ["bulldog", "bulldogs", "shepherd", "shepherds", "terrier", "terriers", "husky", "huskies", "greyhound", "spaniel", "mastiff", "setter", "pointer", "collie", "shorthair", "cat", "cats", "dog", "dogs", "fries", "toast", "press", "pastry", "pastries", "bread", "pizza", "pasta", "coffee", "breakfast", "food", "cuisine", "restaurant", "garden", "maple", "flag", "ivy", "muffin", "doors", "windows", "guitar", "rug", "porcelain", "tea"]
+
+    private static func isKnown(_ word: String) -> Bool {
+        word.count < 5 || word.contains(" ") || colors[word] != nil || lights[word] != nil || weathers[word] != nil || people.contains(word) || filler.contains(word) || small.contains(word)
+            || times.contains { $0.0 == word } || months.contains(word) || seasons.contains { $0.name == word }
+    }
+
+    private static func season(_ months: Set<Int>, year: Int, calendar: Calendar) -> DateInterval? {
+        let first = months.contains(12) ? 12 : months.min() ?? 1
+        guard let start = calendar.date(from: DateComponents(year: year, month: first, day: 1)), let end = calendar.date(byAdding: .month, value: 3, to: start) else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    /// The first words in `all` that mean some days, and which days.
+    private static func days(_ all: String, now: Date, calendar: Calendar) -> (String, DateInterval)? {
+        let today = calendar.startOfDay(for: now), end = calendar.date(byAdding: .day, value: 1, to: today) ?? now
+        func back(_ part: Calendar.Component, _ n: Int, from date: Date) -> Date { calendar.date(byAdding: part, value: -n, to: date) ?? date }
+        func whole(_ part: Calendar.Component, _ n: Int) -> DateInterval? { calendar.dateInterval(of: part, for: back(part, n, from: now)) }
+        // The last Saturday that has begun, and the one before it if today is part of that weekend.
+        let weekday = calendar.component(.weekday, from: today), sinceSaturday = weekday % 7
+        let saturday = back(.day, sinceSaturday, from: today), isWeekend = sinceSaturday < 2
+        func weekend(_ start: Date) -> DateInterval { DateInterval(start: start, end: calendar.date(byAdding: .day, value: 2, to: start) ?? start) }
+        let fixed: [(String, DateInterval?)] = [
+            ("today", DateInterval(start: today, end: end)), ("tonight", DateInterval(start: today, end: end)), ("yesterday", DateInterval(start: back(.day, 1, from: today), end: today)), ("last night", DateInterval(start: back(.day, 1, from: today), end: today)),
+            ("this weekend", weekend(saturday)), ("last weekend", weekend(isWeekend ? back(.day, 7, from: saturday) : saturday)), ("this week", whole(.weekOfYear, 0)), ("last week", whole(.weekOfYear, 1)),
+            ("this month", whole(.month, 0)), ("last month", whole(.month, 1)), ("recent", DateInterval(start: back(.day, 30, from: today), end: end)), ("recently", DateInterval(start: back(.day, 30, from: today), end: end)), ("latest", DateInterval(start: back(.day, 30, from: today), end: end)),
+        ]
+        for (phrase, days) in fixed where all.contains(" \(phrase) ") { if let days { return (phrase, days) } }
+        // "Past 10 days", "last two weeks".
+        let words = all.split(separator: " ").map(String.init), counts = ["two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "few": 3]
+        for i in words.indices where i + 2 < words.count && ["last", "past"].contains(words[i]) {
+            guard let n = Int(words[i + 1]) ?? counts[words[i + 1]], (1...60).contains(n) else { continue }
+            let part: Calendar.Component
+            switch words[i + 2] {
+            case "day", "days": part = .day
+            case "week", "weeks": part = .weekOfYear
+            case "month", "months": part = .month
+            case "year", "years": part = .year
+            default: continue
+            }
+            return (words[i...i + 2].joined(separator: " "), DateInterval(start: back(part, n, from: today), end: end))
+        }
+        return nil
     }
 
     /// Only the place and the dates, to know which photos are worth looking at first.
@@ -95,6 +207,7 @@ public struct Wish: Sendable, Equatable {
         w.places = places
         w.months = months
         w.years = years
+        w.span = span
         return w
     }
 
@@ -103,7 +216,7 @@ public struct Wish: Sendable, Equatable {
 
     /// Time and look words stay, because "city at night" isn't just a city. Leading and trailing small words go.
     private static let keep: Set<String> = ["sunset", "sunrise", "dawn", "dusk", "night", "nights", "golden", "hour", "black", "and", "white", "monochrome"]
-    private static let small: Set<String> = ["the", "a", "an", "and", "or", "of", "in", "at", "on", "with", "from", "for", "to", "by", "near", "around", "my", "our", "some", "all", "only", "just", "me", "us", "show", "make", "give", "find", "want", "i", "please", "last", "this", "during", "taken"]
+    private static let small: Set<String> = ["the", "a", "an", "and", "or", "of", "in", "at", "on", "with", "from", "for", "to", "by", "near", "around", "my", "our", "some", "all", "only", "just", "me", "us", "show", "make", "give", "find", "want", "i", "please", "last", "this", "during", "taken", "past", "since"]
     private static let padding: Set<String> = ["photo", "photos", "picture", "pictures", "pics", "pic", "shots", "shot", "images", "image", "set", "post", "carousel", "instagram", "vibe", "vibes", "aesthetic", "feel", "trip", "vacation", "holiday"]
 
     private static func phrase(from typed: [String], without gone: Set<String>, places: [NamedPlace]) -> String {
@@ -126,20 +239,32 @@ public struct Wish: Sendable, Equatable {
         for l in light { all.append(l == .mono ? "black and white" : l == .contrast ? "high contrast" : l.rawValue) }
         if let timeName { all.append(timeName) }
         if let monthName { all.append(monthName) }
+        if let spanName { all.append(spanName) }
         all += years.sorted().map { String($0) }
         all += places.map { "in " + $0.name }
+        all += avoided.map { "no " + $0 }
         return all
     }
 
     /// 0 to 1, or nil when nothing was asked for. `meanings` says how well each of Vision's labels fits each subject word.
-    /// `match` is how well the phrase model says it fits, when it has seen the photo.
-    public func score(_ photo: PhotoTraits, spot: Spot? = nil, match: Float? = nil, meanings: [String: [String: Float]], calendar: Calendar = .current) -> Float? {
+    /// `match` is how well the phrase model says it fits, when it has seen the photo, and `against` how well what was ruled out does.
+    public func score(_ photo: PhotoTraits, spot: Spot? = nil, match: Float? = nil, against: Float? = nil, meanings: [String: [String: Float]], calendar: Calendar = .current) -> Float? {
         guard !isEmpty else { return nil }
         var total: Float = 0, weight: Float = 0
         func add(_ value: Float, _ w: Float) { total += min(max(value, 0), 1) * w; weight += w }
         // Places and dates are facts, so a photo from another time doesn't fit at all.
         if !places.isEmpty {
             guard let spot, places.contains(where: { $0.contains(spot) }) else { return 0 }
+        }
+        if let span {
+            guard let date = photo.date, date >= span.start, date < span.end else { return 0 }
+        }
+        if !avoided.isEmpty {
+            if against ?? 0 > 0.4 { return 0 }
+            for word in avoided.flatMap({ $0.split(separator: " ").map(String.init) }) {
+                if photo.labels.contains(where: { meanings[word]?[$0] ?? 0 > 0.7 || $0 == word }) { return 0 }
+                if Self.people.contains(word), photo.faces > 0 || photo.labels.contains(where: ["people", "adult", "child", "crowd"].contains) { return 0 }
+            }
         }
         if !months.isEmpty || !years.isEmpty {
             guard let date = photo.date else { return 0 }
@@ -174,6 +299,14 @@ public struct Wish: Sendable, Equatable {
         }
         return weight > 0 ? total / weight : 1 // only a place or a time was asked for
     }
+
+    /// How sure it is that the photo shows the subject, 0 to 1. Either model is enough.
+    public func evidence(_ photo: PhotoTraits, match: Float?, meanings: [String: [String: Float]]) -> Float {
+        let named = subjects.map { word in photo.labels.map { meanings[word]?[$0] ?? 0 }.max() ?? 0 }.max() ?? 0
+        return max(match ?? 0, named > 0.75 || (wantsPeople && photo.faces > 0) ? 1 : 0)
+    }
+    /// Even things that aren't there get 0.55 from some photo in a thousand. Three this sure are rarely a mistake.
+    public static let sure: Float = 0.667
 
     private static func fit(_ weather: Weather, _ g: Grade) -> Float {
         if g.isBlackAndWhite { return 0.3 }

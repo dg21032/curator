@@ -1,0 +1,49 @@
+import Foundation
+
+/// A trip, a week or a month in the order it happened. Here photos don't have to match. They should each add something.
+enum Story {
+    /// Stretches of time with photos and no long pause. Newest first.
+    static func chapters(_ photos: [PhotoTraits], pause: TimeInterval = 2.5 * 86400) -> [[PhotoTraits]] {
+        let all = photos.filter { $0.date != nil }.sorted { ($0.date!, $0.id) < ($1.date!, $1.id) }
+        var found: [[PhotoTraits]] = []
+        for p in all {
+            if let last = found.last?.last?.date, p.date!.timeIntervalSince(last) < pause { found[found.count - 1].append(p) } else { found.append([p]) }
+        }
+        return found.reversed()
+    }
+
+    /// A chapter somebody would want to tell: more photos than needed, over more than an afternoon, and not told before.
+    static func best(_ photos: [PhotoTraits], count: Int, earlier: [Set<String>], roll: UInt64) -> [PhotoTraits]? {
+        let used = earlier.reduce(into: Set<String>()) { $0.formUnion($1) }
+        let all = chapters(photos).filter { $0.count >= max(SetBuilder.smallest, count) && $0.last!.date!.timeIntervalSince($0[0].date!) > 20 * 3600 }
+        let fresh = all.filter { chapter in chapter.count(where: { used.contains($0.id) }) < SetBuilder.smallest }
+        let choices = (fresh.isEmpty ? all : fresh).prefix(5)
+        // The newest, or one of the next few when asked again.
+        guard !choices.isEmpty else { return nil }
+        return fresh.isEmpty ? choices[Int(roll % UInt64(choices.count))] : choices[0]
+    }
+
+    /// One photo at a time: good, unlike the others, and from a part of the time that has none yet.
+    static func pick(_ pool: [PhotoTraits], count: Int, seeds: [PhotoTraits], wished: [String: Float], isRepeat: (PhotoTraits, PhotoTraits) -> Bool) -> [PhotoTraits]? {
+        let dated = pool.filter { $0.date != nil }
+        guard let first = dated.compactMap(\.date).min(), let last = dated.compactMap(\.date).max() else { return nil }
+        let share = max(last.timeIntervalSince(first) / Double(count), 600)
+        func worth(_ p: PhotoTraits) -> Float { 0.7 * p.quality + 0.8 * (wished[p.id] ?? 0) + (p.faces > 0 ? 0.05 : 0) }
+        var set = seeds.filter { $0.date != nil }
+        var rest = dated.filter { p in !set.contains { isRepeat($0, p) } }.map { p in
+            (photo: p, like: set.map { Similarity.content($0, p) }.max() ?? 0, near: set.map { abs($0.date!.timeIntervalSince(p.date!)) }.min() ?? .infinity)
+        }
+        while set.count < count, !rest.isEmpty {
+            func score(_ r: (photo: PhotoTraits, like: Float, near: TimeInterval)) -> Float { worth(r.photo) - 0.9 * r.like + 0.8 * Float(min(r.near / share, 1)) }
+            let i = rest.indices.max { score(rest[$0]) < score(rest[$1]) }!
+            let pick = rest.remove(at: i).photo
+            if set.contains(where: { isRepeat($0, pick) }) { continue }
+            set.append(pick)
+            for k in rest.indices {
+                rest[k].like = max(rest[k].like, Similarity.content(pick, rest[k].photo))
+                rest[k].near = min(rest[k].near, abs(pick.date!.timeIntervalSince(rest[k].photo.date!)))
+            }
+        }
+        return set.count >= SetBuilder.smallest ? set.sorted { ($0.date!, $0.id) < ($1.date!, $1.id) } : nil
+    }
+}

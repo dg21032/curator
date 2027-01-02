@@ -2,13 +2,14 @@ import Foundation
 
 /// What a set should have in common.
 public enum Lens: String, Codable, CaseIterable, Identifiable, Sendable {
-    case blend, color, edit, subject, moment
+    case blend, story, color, edit, subject, moment
     public var id: String { rawValue }
 
     /// How much color, edit and content each count.
     var weights: (color: Float, edit: Float, content: Float) {
         switch self {
         case .blend: (0.4, 0.35, 0.25)
+        case .story: (0.35, 0.35, 0.3)
         case .color: (0.8, 0.2, 0)
         case .edit: (0.15, 0.85, 0)
         case .subject: (0.15, 0.15, 0.7)
@@ -20,8 +21,8 @@ public enum Lens: String, Codable, CaseIterable, Identifiable, Sendable {
 public struct SetRequest: Sendable {
     public var lens: Lens
     public var count: Int
-    /// Build around this photo.
-    public var seed: String?
+    /// Build around these photos.
+    public var seeds: [String]
     /// Photos that can't be used: posted, or never to be suggested.
     public var excluded: Set<String>
     /// Sets made earlier, so a new one isn't the same again.
@@ -31,12 +32,16 @@ public struct SetRequest: Sendable {
     /// How well each photo fits what was asked for in words, 0 to 1. Empty when nothing was.
     public var wished: [String: Float]
     public var isLoose = false
+    /// Something has to be in the picture, so the looks may vary more.
+    public var hasSubject = false
+    /// The photos are already one trip, album or month, so a story uses all of it.
+    public var isWhole = false
     public var roll: UInt64
 
-    public init(lens: Lens, count: Int, seed: String? = nil, excluded: Set<String> = [], earlier: [Set<String>] = [], feed: [PhotoTraits] = [], wished: [String: Float] = [:], roll: UInt64 = 1) {
+    public init(lens: Lens, count: Int, seed: String? = nil, seeds: [String] = [], excluded: Set<String> = [], earlier: [Set<String>] = [], feed: [PhotoTraits] = [], wished: [String: Float] = [:], roll: UInt64 = 1) {
         self.lens = lens
         self.count = count
-        self.seed = seed
+        self.seeds = seeds.isEmpty ? seed.map { [$0] } ?? [] : seeds
         self.excluded = excluded
         self.earlier = earlier
         self.feed = feed
@@ -100,23 +105,31 @@ public struct SetBuilder: Sendable {
 
     /// The best new set for a request, in the order to post it. Nil when the library doesn't have one.
     public func build(_ request: SetRequest) -> BuiltSet? {
-        var pool = usable(excluding: request.excluded)
+        // With words to go by, the weakest photos stay in: one blurry dog is better than none.
+        var pool = usable(excluding: request.excluded, keepsWeak: !request.wished.isEmpty)
         // Without the models there's no telling what a photo shows.
         if request.lens == .subject { pool.removeAll { $0.content == nil && $0.labels.isEmpty } }
         if !request.wished.isEmpty {
-            pool = Self.fitting(pool, request.wished, isLoose: request.isLoose)
+            pool = Self.fitting(pool, request.wished, isLoose: request.isLoose, hasSubject: request.hasSubject)
         }
-        if let seed = request.seed {
-            // A photo chosen by hand is always allowed.
-            guard let start = self[seed] else { return nil }
-            pool.removeAll { $0.id == seed || isRepeat($0, start) }
-            return grow(from: start, pool: pool, request: request).map { finish($0) }
+        // Photos chosen by hand are always allowed.
+        let start = request.seeds.compactMap { self[$0] }
+        guard start.count == request.seeds.count else { return nil }
+        pool.removeAll { p in start.contains { $0.id == p.id || isRepeat($0, p) } }
+        if request.lens == .story {
+            var chapter = pool
+            if let date = start.compactMap(\.date).first { chapter = Story.chapters(pool + start).first { $0.contains { $0.date == date } } ?? pool }
+            else if request.isWhole { chapter = pool }
+            else if let best = Story.best(pool, count: request.count, earlier: request.earlier, roll: request.roll) { chapter = best }
+            else { return nil }
+            return Story.pick(chapter, count: request.count, seeds: start, wished: request.wished, isRepeat: isRepeat).map { BuiltSet(ids: $0.map(\.id), match: match($0)) }
         }
+        if !start.isEmpty { return grow(from: start, pool: pool, request: request).map { finish($0) } }
         guard pool.count >= Self.smallest else { return nil }
         var best: (ids: [PhotoTraits], score: Float)?
         var again: (ids: [PhotoTraits], score: Float)?
         for start in seeds(pool, request: request) {
-            guard let set = grow(from: start, pool: pool.filter { $0.id != start.id }, request: request) else { continue }
+            guard let set = grow(from: [start], pool: pool.filter { $0.id != start.id }, request: request) else { continue }
             let ids = Set(set.map(\.id))
             let overlap = request.earlier.map { Float($0.intersection(ids).count) / Float(ids.count) }.max() ?? 0
             let size = Float(set.count)
@@ -146,13 +159,18 @@ public struct SetBuilder: Sendable {
         let rest = ids.filter { $0 != id }.compactMap { self[$0] }
         guard !rest.isEmpty else { return [] }
         let taken = Set(ids)
-        let near = lens == .moment ? rest.compactMap(\.date) : []
+        let near = lens == .moment || lens == .story ? rest.compactMap(\.date) : []
+        let span = lens == .story ? 12 * 3600 : Self.momentSpan
         var found: [(photo: PhotoTraits, score: Float)] = []
         for p in usable(excluding: excluded) where !taken.contains(p.id) {
             if rest.contains(where: { isRepeat(p, $0) }) { continue }
-            if lens == .moment {
+            if lens == .moment || lens == .story {
                 guard let low = near.min(), let high = near.max(), let date = p.date else { continue }
-                if date < low.addingTimeInterval(-Self.momentSpan) || date > high.addingTimeInterval(Self.momentSpan) { continue }
+                if date < low.addingTimeInterval(-span) || date > high.addingTimeInterval(span) { continue }
+            }
+            if lens == .story {
+                found.append((photo: p, score: p.quality - (rest.map { Similarity.content(p, $0) }.max() ?? 0)))
+                continue
             }
             var total: Float = 0
             for r in rest { total += Similarity.score(p, r, lens: lens) }
@@ -166,9 +184,11 @@ public struct SetBuilder: Sendable {
 
     /// Photos that fit what was asked for: at least a fair match, and close to the best one there is.
     /// `isLoose` takes the closest ones there are, for rain in a place where nobody photographed an umbrella.
-    public static func fitting(_ photos: [PhotoTraits], _ wished: [String: Float], isLoose: Bool = false) -> [PhotoTraits] {
-        let best = photos.compactMap { wished[$0.id] }.max() ?? 0
-        let floor = max(isLoose ? 0.15 : 0.45, best * 0.75)
+    public static func fitting(_ photos: [PhotoTraits], _ wished: [String: Float], isLoose: Bool = false, hasSubject: Bool = false) -> [PhotoTraits] {
+        let scores = photos.compactMap { wished[$0.id] }.sorted(by: >)
+        guard let best = scores.first else { return [] }
+        // One perfect match must not shut out the next 27.
+        let floor = max(isLoose ? 0.15 : hasSubject ? 0.55 : 0.45, min(best * 0.75, scores[min(27, scores.count - 1)]))
         return photos.filter { (wished[$0.id] ?? 0) >= floor }
     }
 
@@ -180,12 +200,12 @@ public struct SetBuilder: Sendable {
     static let momentSpan: TimeInterval = 36 * 3600
 
     /// Good photos only, and one from each burst.
-    func usable(excluding: Set<String>) -> [PhotoTraits] {
+    func usable(excluding: Set<String>, keepsWeak: Bool = false) -> [PhotoTraits] {
         let allowed = photos.filter { !$0.isUtility && !excluding.contains($0.id) && !$0.palette.isEmpty }
         guard !allowed.isEmpty else { return [] }
         // Leaves out the weakest fifth, unless the library is small.
         let ranked = allowed.map(\.quality).sorted()
-        let floor = allowed.count > 60 ? ranked[allowed.count / 5] : -.infinity
+        let floor = allowed.count > 60 && !keepsWeak ? ranked[allowed.count / 5] : -.infinity
         let sorted = allowed.filter { $0.quality >= floor }.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
         var kept: [PhotoTraits] = []
         for p in sorted {
@@ -233,17 +253,27 @@ public struct SetBuilder: Sendable {
     }
 
     /// Adds one photo at a time. Each has to match everything already chosen, without repeating any of it.
-    private func grow(from seed: PhotoTraits, pool: [PhotoTraits], request: SetRequest) -> [PhotoTraits]? {
+    private func grow(from seeds: [PhotoTraits], pool: [PhotoTraits], request: SetRequest) -> [PhotoTraits]? {
+        guard let seed = seeds.first else { return nil }
         let lens = request.lens
+        var floor = Self.floor(lens)
+        if request.hasSubject { floor *= 0.6 } // dogs come in more than one color
+        // Photos picked by hand say how close is close enough.
+        if seeds.count > 1 { floor = min(floor, pairs(seeds) { Similarity.score($0, $1, lens: lens) } * 0.85) }
+        // At most a third from one afternoon, when there's anything else as good.
+        let crowd = max(2, (request.count + 2) / 3)
+        func isNear(_ x: PhotoTraits, _ y: PhotoTraits) -> Bool { if let a = x.date, let b = y.date { abs(a.timeIntervalSince(b)) < 6 * 3600 } else { false } }
         var near = pool
         if lens == .moment {
             guard let date = seed.date else { return nil }
             near = pool.filter { $0.date.map { abs($0.timeIntervalSince(date)) < Self.momentSpan } ?? false }
         }
-        let scored = near.map { ($0, Similarity.score(seed, $0, lens: lens)) }.sorted { $0.1 > $1.1 }
-        // Only the closest few dozen matter, which keeps big libraries fast.
-        var rest = scored.prefix(max(40, request.count * 6)).filter { $0.1 > Self.floor(lens) }.map { (photo: $0.0, sum: $0.1, worst: $0.1, closest: Similarity.content(seed, $0.0)) }
-        var set = [seed]
+        let scored = near.map { p in (p, seeds.reduce(Float(0)) { $0 + Similarity.score($1, p, lens: lens) } / Float(seeds.count)) }.sorted { $0.1 > $1.1 }
+        // Only the closest hundred or so matter, which keeps big libraries fast.
+        var rest = scored.prefix(max(100, request.count * 10)).filter { $0.1 > floor }.map { p, score in
+            (photo: p, sum: score * Float(seeds.count), worst: seeds.map { Similarity.score($0, p, lens: lens) }.min()!, closest: seeds.map { Similarity.content($0, p) }.max()!, near: seeds.count { isNear($0, p) })
+        }
+        var set = seeds
         while set.count < request.count, !rest.isEmpty {
             var best = -1
             var bestScore = -Float.infinity
@@ -252,18 +282,20 @@ public struct SetBuilder: Sendable {
                 // Sets about a subject are meant to look alike. The others need something new in each photo.
                 let repeats = lens == .subject ? max(0, r.closest - 0.9) * 4 : max(0, r.closest - 0.6) * 0.9
                 let bonus = request.feed.isEmpty ? 0 : 0.3 * fit(r.photo, feed: request.feed)
-                let score = together - repeats + 0.12 * r.photo.quality + bonus + 0.5 * (request.wished[r.photo.id] ?? 0)
+                let crowded = lens == .moment ? 0 : 0.15 * Float(max(0, r.near + 1 - crowd))
+                let score = together - repeats - crowded + 0.12 * r.photo.quality + bonus + 0.5 * (request.wished[r.photo.id] ?? 0)
                 if score > bestScore { bestScore = score; best = i }
             }
             let pick = rest.remove(at: best)
             if set.contains(where: { isRepeat($0, pick.photo) }) { continue }
-            guard pick.sum / Float(set.count) > Self.floor(lens), pick.worst > Self.floor(lens) * 0.75 else { continue }
+            guard pick.sum / Float(set.count) > floor, pick.worst > floor * 0.75 else { continue }
             set.append(pick.photo)
             for i in rest.indices {
                 let score = Similarity.score(pick.photo, rest[i].photo, lens: lens)
                 rest[i].sum += score
                 rest[i].worst = min(rest[i].worst, score)
                 rest[i].closest = max(rest[i].closest, Similarity.content(pick.photo, rest[i].photo))
+                if isNear(pick.photo, rest[i].photo) { rest[i].near += 1 }
             }
         }
         return set.count >= Self.smallest ? set : nil
@@ -277,6 +309,7 @@ public struct SetBuilder: Sendable {
         case .edit: 0.55
         case .subject: 0.4
         case .moment: 0.15
+        case .story: 0
         }
     }
 

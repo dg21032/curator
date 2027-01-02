@@ -27,6 +27,28 @@ public final class Tokenizer: Sendable {
         numbers = Dictionary(words.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    /// How common a whole word is in English picture captions, lower is more common. Nil for words that aren't.
+    func rank(_ word: String) -> Int? { numbers[word + "</w>"] }
+
+    /// The most common word one slip away from a misspelled one: a letter missing, added, wrong, or two switched.
+    public func corrected(_ word: String) -> String? {
+        let c = Array(word)
+        guard c.count >= 5, rank(word) == nil, c.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+        var best: (word: String, rank: Int)?
+        func look(_ letters: [Character]) {
+            let one = String(letters)
+            if let r = rank(one), r < (best?.rank ?? .max) { best = (one, r) }
+        }
+        for i in c.indices {
+            var less = c; less.remove(at: i); look(less)
+            if i + 1 < c.count { var turned = c; turned.swapAt(i, i + 1); look(turned) }
+            for a in alphabet where a != c[i] { var other = c; other[i] = a; look(other) }
+        }
+        for i in 0...c.count { for a in alphabet { var more = c; more.insert(a, at: i); look(more) } }
+        return best?.word
+    }
+
     /// Always 77 numbers, padded with the end mark.
     public func encode(_ text: String) -> [Int32] {
         var found = [Self.start]

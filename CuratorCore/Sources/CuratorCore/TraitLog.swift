@@ -18,17 +18,30 @@ public struct TraitLog: Sendable {
         }
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: data)
+        let end = try handle.seekToEnd()
+        do { try handle.write(contentsOf: data) } catch {
+            try? handle.truncate(atOffset: end) // half a part would hide everything written after it
+            throw error
+        }
     }
 
     /// The newest measurement of each photo, and how many are in the file. A part cut short by a crash is left out.
+    /// It's also cut off the file, or nothing added later could be found.
     public func load() -> (traits: [String: PhotoTraits], written: Int) {
-        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return ([:], 0) }
+        let (found, written, good, size) = read()
+        if good < size, let handle = try? FileHandle(forWritingTo: file) {
+            try? handle.truncate(atOffset: UInt64(good))
+            try? handle.close()
+        }
+        return (found, written)
+    }
+
+    private func read() -> (traits: [String: PhotoTraits], written: Int, good: Int, size: Int) {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return ([:], 0, 0, 0) }
         let decoder = PropertyListDecoder()
         var found: [String: PhotoTraits] = [:]
         var written = 0
-        var at = data.startIndex
+        var at = data.startIndex, good = at
         while at + 4 <= data.endIndex {
             let length = data[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
             at += 4
@@ -38,8 +51,9 @@ public struct TraitLog: Sendable {
                 written += part.count
             }
             at += length
+            good = at
         }
-        return (found, written)
+        return (found, written, good - data.startIndex, data.count)
     }
 
     /// Writes only what's current. Worth it once half the file is out of date, or after a crash.

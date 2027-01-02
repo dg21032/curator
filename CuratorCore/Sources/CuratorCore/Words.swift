@@ -29,14 +29,17 @@ public enum Words {
 
     /// The color people would name first: not always the biggest area, because grays fade into the background.
     public static func leading(_ palette: [Swatch]) -> Lab? {
-        palette.max { $0.weight * (0.03 + $0.color.chroma) < $1.weight * (0.03 + $1.color.chroma) }?.color
+        palette.max { pull($0) < pull($1) }?.color
     }
+
+    /// Light colors are noticed before dark ones: a sunset is named for its sky, not for the ground.
+    private static func pull(_ s: Swatch) -> Float { s.weight * (0.03 + s.color.chroma) * (0.5 + s.color.l) }
 
     public static func light(of grades: [Grade]) -> String {
         guard !grades.isEmpty else { return "" }
         func mean(_ part: KeyPath<Grade, Float>) -> Float { grades.reduce(0) { $0 + $1[keyPath: part] } / Float(grades.count) }
         if mean(\.middle) < 0.38 { return "low light" }
-        if mean(\.black) > 0.3, mean(\.contrast) < 0.2 { return "faded" }
+        if mean(\.black) > 0.36, mean(\.white) < 0.93, mean(\.contrast) < 0.2 { return "faded" }
         if mean(\.contrast) > 0.26 { return "high contrast" }
         if mean(\.middle) > 0.78 { return "bright" }
         if mean(\.chroma) > 0.11 { return "vivid" }
@@ -52,6 +55,8 @@ public enum Words {
         switch lens {
         case .subject:
             if let label = commonLabel(photos) { return "\(label), \(mono ? "black and white" : color.lowercased())" }
+        case .story:
+            if let days = days(photos.compactMap(\.date), calendar: calendar) { return days }
         case .moment:
             if let date = photos.compactMap(\.date).min() {
                 let style = DateFormatter()
@@ -63,6 +68,26 @@ public enum Words {
         default: break
         }
         return "\(color), \(light)"
+    }
+
+    /// "October 3 – 9", "October 2026" or "2025 – 2026", whichever is as exact as it needs to be.
+    public static func days(_ dates: [Date], calendar: Calendar = .current) -> String? {
+        guard let first = dates.min(), let last = dates.max() else { return nil }
+        let style = DateIntervalFormatter()
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        style.dateTemplate = last.timeIntervalSince(first) < 45 * 86400 ? "MMMMd" : "MMMMyyyy"
+        return style.string(from: first, to: last)
+    }
+
+    /// Why a set holds together, in words.
+    public static func reason(_ match: SetMatch, lens: Lens) -> String {
+        if lens == .story { return "In the order it happened" }
+        let color = match.color > 0.55, edit = match.edit > 0.6
+        if color && edit { return "Same colors, same edit" }
+        if color { return "Held together by color" }
+        if edit { return "Held together by the edit" }
+        return lens == .subject ? "Same subject, looks vary" : lens == .moment ? "Same time, looks vary" : "A loose match"
     }
 
     /// Something Vision saw in most of the photos.

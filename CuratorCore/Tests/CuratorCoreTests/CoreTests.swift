@@ -298,7 +298,7 @@ final class CoreTests: XCTestCase {
     func testWishesAreUnderstood() {
         let a = wish("Moody beach photos at sunset, last summer")
         XCTAssertEqual(a.subjects, ["beach"]); XCTAssertEqual(a.light, [.moody]); XCTAssertTrue(a.hours.contains(19))
-        XCTAssertEqual(a.months, [6, 7, 8]); XCTAssertEqual(a.years, [2026])
+        XCTAssertEqual(a.span?.start, newYork.date(from: DateComponents(year: 2026, month: 6, day: 1)))
         let b = wish("black and white architecture")
         XCTAssertEqual(b.light, [.mono]); XCTAssertEqual(b.colors, []); XCTAssertEqual(b.subjects, ["architecture"])
         let c = wish("terracotta and sage tones, film look")
@@ -493,6 +493,106 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Board.slot(x: 900, y: 900, count: 8, columns: 3, width: 100, height: 125, gap: 6), 7)
         XCTAssertEqual(Board.moved(["a", "b", "c", "d"], "a", to: 2), ["b", "c", "a", "d"])
         XCTAssertEqual(Board.moved(["a", "b"], "new", to: 1), ["a", "new", "b"])
+    }
+
+    func testPromptsPeopleReallyType() {
+        func day(_ y: Int, _ m: Int, _ d: Int) -> Date { newYork.date(from: DateComponents(year: y, month: m, day: d))! }
+        // 2027-01-01 is a Friday.
+        XCTAssertEqual(wish("yesterday").span, DateInterval(start: day(2026, 12, 31), end: day(2027, 1, 1)))
+        XCTAssertEqual(wish("last weekend").span, DateInterval(start: day(2026, 12, 26), end: day(2026, 12, 28)))
+        XCTAssertEqual(wish("last month").span, DateInterval(start: day(2026, 12, 1), end: day(2027, 1, 1)))
+        XCTAssertEqual(wish("last winter").span, DateInterval(start: day(2025, 12, 1), end: day(2026, 3, 1)))
+        XCTAssertEqual(wish("this winter").span, DateInterval(start: day(2026, 12, 1), end: day(2027, 3, 1)))
+        XCTAssertEqual(wish("dogs from the last two weeks").span?.start, day(2026, 12, 18)); XCTAssertEqual(wish("dogs from the last two weeks").phrase, "dogs")
+        XCTAssertEqual(wish("yesterday").subjects, []); XCTAssertTrue(wish("yesterday").isLoose)
+
+        XCTAssertEqual(wish("beach without people").avoided, ["people"]); XCTAssertEqual(wish("beach without people").phrase, "beach"); XCTAssertFalse(wish("beach without people").wantsPeople)
+        XCTAssertEqual(wish("no people or cars in Italy").avoided, ["people", "cars"]); XCTAssertEqual(wish("no people or cars in Italy").places.map(\.name), ["Italy"])
+        XCTAssertEqual(wish("dogs not cats").subjects, ["dogs"])
+        var crowd = photo("a", pixels(0.5, 0.5, 0.4), labels: ["people"]), empty = photo("b", pixels(0.5, 0.5, 0.4), labels: ["tree"])
+        crowd.date = day(2026, 5, 1); empty.date = day(2026, 5, 1)
+        XCTAssertEqual(wish("not people").score(crowd, meanings: [:]), 0); XCTAssertEqual(wish("not people").score(empty, meanings: [:]), 1)
+        XCTAssertEqual(wish("not people").score(empty, against: 0.8, meanings: [:]), 0)
+
+        XCTAssertEqual(wish("sunest in itlay").places.map(\.name), ["Italy"]); XCTAssertEqual(wish("sunest in itlay").timeName, "sunset")
+        XCTAssertEqual(wish("chirstmas").phrase, "christmas"); XCTAssertEqual(wish("beech").phrase, "beech"); XCTAssertEqual(wish("lofoten").places.count + wish("lofoten").subjects.count, 1)
+        XCTAssertEqual(wish("french bulldog").places, []); XCTAssertEqual(wish("french bulldog").phrase, "french bulldog")
+        XCTAssertEqual(wish("french countryside").places.map(\.name), ["France"])
+        XCTAssertEqual(wish("low light").light, [.dark])
+        XCTAssertEqual(wish("tv").subjects, ["tv"]); XCTAssertTrue(wish("something nice").isUnclear); XCTAssertFalse(wish("").isUnclear)
+        XCTAssertTrue(wish("犬").isForeign); XCTAssertFalse(wish("café").isForeign)
+        XCTAssertEqual(wish("me").phrase, "a person")
+        XCTAssertEqual(wish("family with family dog").subjects.filter { $0 == "family" }.count, 1)
+    }
+
+    func testOnePerfectMatchDoesntShutOutTheRest() {
+        let all = (0..<60).map { photo("p\($0)", pixels(0.5, 0.5, 0.5)) }
+        var scores = Dictionary(uniqueKeysWithValues: all.map { ($0.id, Float(0.3)) })
+        XCTAssertEqual(SetBuilder.fitting(all, scores, isLoose: true).count, 60)
+        scores["p0"] = 1
+        XCTAssertEqual(SetBuilder.fitting(all, scores, isLoose: true).count, 60)
+        XCTAssertEqual(SetBuilder.fitting(all, scores, hasSubject: true).map(\.id), ["p0"])
+    }
+
+    func testSmallVividSubjectsCount() {
+        func object(_ r: Float, _ g: Float, _ b: Float, _ id: String) -> PhotoTraits { photo(id, Array(repeating: Lab(red: 0.95, green: 0.95, blue: 0.94), count: 90) + Array(repeating: Lab(red: r, green: g, blue: b), count: 10)) }
+        XCTAssertLessThan(Similarity.color(object(0.85, 0.15, 0.12, "red"), object(0.12, 0.25, 0.8, "blue")), 0.5)
+        XCTAssertGreaterThan(Similarity.color(object(0.85, 0.15, 0.12, "red"), object(0.8, 0.18, 0.15, "red2")), 0.8)
+    }
+
+    func testSetsDontComeFromOneAfternoon() {
+        // 30 alike photos: 20 from one afternoon, and 10 spread over a year.
+        var all = (0..<20).map { photo("noon\($0)", pixels(0.8, 0.5, 0.3), day: 100 + Double($0) / 100, content: subject(3000 + $0)) }
+        all += (0..<10).map { photo("year\($0)", pixels(0.8, 0.5, 0.3), day: 200 + Double($0) * 20, content: subject(4000 + $0)) }
+        for roll in 1...4 {
+            let set = SetBuilder(photos: all).build(SetRequest(lens: .blend, count: 9, roll: UInt64(roll)))!
+            XCTAssertEqual(set.ids.count, 9); XCTAssertLessThanOrEqual(set.ids.filter { $0.hasPrefix("noon") }.count, 4, "\(set.ids)")
+        }
+        // With nothing else to take, an afternoon is still a set.
+        XCTAssertEqual(SetBuilder(photos: Array(all.prefix(20))).build(SetRequest(lens: .blend, count: 9))?.ids.count, 9)
+    }
+
+    func testAStoryIsToldInOrderAndCoversTheTrip() {
+        var all = library()
+        for d in 0..<5 { for i in 0..<12 { all.append(photo("day\(d)-\(i)", pixels(0.2 + Float(d) * 0.15, 0.5, 0.9 - Float(d) * 0.15), day: 300 + Double(d) + Double(i) * 0.02, content: subject(5000 + d * 20 + i / 4, noise: 0.05), quality: i == 5 ? 0.8 : 0.2)) } }
+        let builder = SetBuilder(photos: all)
+        let set = builder.build(SetRequest(lens: .story, count: 8))!
+        XCTAssertEqual(set.ids.count, 8); XCTAssertTrue(set.ids.allSatisfy { $0.hasPrefix("day") }, "\(set.ids)")
+        XCTAssertEqual(set.ids, set.ids.sorted { builder[$0]!.date! < builder[$1]!.date! })
+        XCTAssertEqual(Set(set.ids.map { $0.prefix(4) }).count, 5, "Every day should be in it: \(set.ids)")
+        XCTAssertGreaterThanOrEqual(set.ids.filter { $0.hasSuffix("-5") }.count, 3)
+        let other = builder.alternatives(for: set.ids[0], in: set.ids, lens: .story, excluded: [])
+        XCTAssertFalse(other.isEmpty); XCTAssertTrue(other.allSatisfy { $0.id.hasPrefix("day") })
+        XCTAssertEqual(Words.title(for: set.ids.compactMap { builder[$0] }, lens: .story, calendar: newYork).contains(","), false)
+    }
+
+    func testAFewPhotosCanBeFinishedIntoASet() {
+        let set = SetBuilder(photos: library()).build(SetRequest(lens: .blend, count: 7, seeds: ["cool1", "cool5", "cool8"]))!
+        XCTAssertTrue(Set(["cool1", "cool5", "cool8"]).isSubset(of: set.ids)); XCTAssertEqual(set.ids.count, 7)
+        XCTAssertTrue(set.ids.allSatisfy { $0.hasPrefix("cool") })
+    }
+
+    func testAHalfWrittenPartDoesntHideWhatComesAfter() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let log = TraitLog(file: folder.appendingPathComponent("traits.log")), all = library()
+        try log.add(Array(all[0..<10])); try log.add(Array(all[10..<20]))
+        let whole = try Data(contentsOf: log.file)
+        try whole.prefix(whole.count - 30).write(to: log.file)
+        XCTAssertEqual(log.load().traits.count, 10)
+        try log.add(Array(all[20..<30]))
+        XCTAssertEqual(log.load().traits.count, 20)
+    }
+
+    func testFlyingWestIsNotANewWeek() {
+        var far = newYork
+        far.timeZone = TimeZone(identifier: "Pacific/Honolulu")!
+        let monday = newYork.date(from: DateComponents(year: 2027, month: 1, day: 11, hour: 1))!
+        var sets = WeeklySets()
+        for _ in 0..<3 { sets.use(on: monday, calendar: newYork) }
+        XCTAssertEqual(sets.left(on: monday.addingTimeInterval(3600), calendar: far), 0) // still Sunday there
+        XCTAssertEqual(sets.left(on: monday.addingTimeInterval(86400), calendar: far), 0)
+        XCTAssertEqual(sets.left(on: monday.addingTimeInterval(7 * 86400), calendar: far), 3)
     }
 
     // MARK: Words and songs
