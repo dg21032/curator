@@ -112,28 +112,29 @@ final class AppModel {
     /// What the editor should show, when the guide sends somebody there.
     var wantedTool: EditorState.Tool?
 
+    private func openEditor(_ tool: EditorState.Tool) {
+        if path.isEmpty, let newest = saved.sets.first { path = [newest.id] }
+        wantedTool = tool
+        tab = .sets
+    }
+
     /// Opens what a topic in the guide is about, once the guide is out of the way.
     func go(to place: GuideTopic.Place) {
         help = nil
         isWalking = false
         Task {
             try? await Task.sleep(for: .seconds(0.7)) // a page that's still closing would swallow the next one
-            func edit(_ tool: EditorState.Tool) {
-                if path.isEmpty, let newest = saved.sets.first { path = [newest.id] }
-                wantedTool = tool
-                tab = .sets
-            }
             switch place {
             case .browse: browsing = []; tab = .browse
             case .allPhotos:
                 tab = .browse
                 browsing = scanner.order.first.map { [Gallery(id: "all", title: "All photos", count: scanner.total, cover: $0, source: .all)] } ?? []
             case .describe: request = .init()
-            case .arrange: edit(.arrange)
-            case .crop: edit(.crop)
-            case .style: edit(.style)
-            case .caption: edit(.caption)
-            case .songs: edit(.songs)
+            case .arrange: openEditor(.arrange)
+            case .crop: openEditor(.crop)
+            case .style: openEditor(.style)
+            case .caption: openEditor(.caption)
+            case .songs: openEditor(.songs)
             case .feed: tab = .feed
             case .vibe: isAskingVibe = true
             case .profile: tab = .settings
