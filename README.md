@@ -32,7 +32,7 @@ Built with the iOS 27.2 SDK. Layouts go by the space they get, never by the devi
 
 ## The editor
 
-`App/Editor`. Four tools over one set: Arrange (a board that always fits, so a drag starts at once), Crop, Style and Sound. The engine side is in `Look.swift` and `Plan.swift`. Black, steel gray, hairlines and one signal color, after Anduril's published style.
+`App/Editor`. Five tools over one set: Arrange (a board that always fits, so a drag starts at once), Crop, Style, Caption and Songs. The engine side is in `Look.swift` and `Plan.swift`. Black, steel gray, hairlines and one signal color, after Anduril's published style.
 
 ## Asking in words
 

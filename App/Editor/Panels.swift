@@ -200,7 +200,7 @@ struct StylePanel: View {
     }
 }
 
-// MARK: Sound
+// MARK: Caption and songs
 
 /// What goes with the photos in a post: the words, or the songs.
 struct PostPanel: View {
