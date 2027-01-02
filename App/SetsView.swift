@@ -150,10 +150,13 @@ struct MakeSetView: View {
     @State private var format = Format.portrait
     @State private var picked: PhotosPickerItem?
     @State private var fitFeed = false
+    @State private var text = ""
     var seed: String?
     /// The name and photos of an album, trip or person to choose from.
     var from: String?
     var source: [String]?
+
+    @FocusState private var isTyping: Bool
 
     private var start: String? { picked?.itemIdentifier ?? seed }
 
@@ -161,6 +164,19 @@ struct MakeSetView: View {
         NavigationStack {
             Form {
                 if let from, let source { Section { LabeledContent("From", value: "\(from), \(source.count.formatted()) photos") } }
+                Section {
+                    TextField("Describe it (optional)", text: $text, axis: .vertical)
+                        .lineLimit(1...3)
+                        .submitLabel(.done)
+                        .onChange(of: text) { _, new in if new.contains("\n") { text = new.replacingOccurrences(of: "\n", with: ""); isTyping = false } }
+                        .focused($isTyping)
+                        .accessibilityIdentifier("wish")
+                } footer: {
+                    let understood = Wish(text).summary
+                    if text.trimmingCharacters(in: .whitespaces).isEmpty { Text("Like “moody beach at sunset” or “green film look, last summer”.") }
+                    else if understood.isEmpty { Text("Name a subject, color, light or time of year.") }
+                    else { Text("Looking for: \(understood.joined(separator: ", "))") }
+                }
                 Section("What they share") {
                     ForEach(Lens.allCases) { one in
                         Button { lens = one } label: {
@@ -214,8 +230,9 @@ struct MakeSetView: View {
                 VStack(spacing: 8) {
                 if let problem = model.notFound { Text(problem).font(.subheadline).multilineTextAlignment(.center) }
                 Button {
+                    isTyping = false
                     Task {
-                        let set = await model.makeSet(lens: lens, count: count, format: format, seed: start, source: source, fitFeed: fitFeed)
+                        let set = await model.makeSet(lens: lens, count: count, format: format, seed: start, source: source, wish: text, fitFeed: fitFeed)
                         guard let set else { return }
                         dismiss()
                         model.tab = .sets

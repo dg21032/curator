@@ -1,3 +1,5 @@
+New: describe the set you want, like "moody beach at sunset" or "green film look, last summer". It's optional.
+
 Faster scanning, and a new Browse tab:
 - Sets by color, edit or day work as soon as colors are read, long before the whole scan is done.
 - Browse: favorites, star ratings, trips and albums. Open one and tap "Make a set from this".

@@ -14,6 +14,8 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     /// How far each photo's edit moves toward the shared look. 0 is off.
     var matchEdit: Float = 0
     var posted: Date?
+    /// What was typed when it was made.
+    var wish: String?
 }
 
 /// What's kept between launches, apart from the measurements.
@@ -133,7 +135,7 @@ final class AppModel {
         saved.sets.filter { $0.posted != nil }.sorted { $0.posted! > $1.posted! }.compactMap(\.photos.first) + saved.feed
     }
 
-    func makeSet(lens: Lens, count: Int, format: Format, seed: String? = nil, source: [String]? = nil, fitFeed: Bool = false) async -> PhotoSet? {
+    func makeSet(lens: Lens, count: Int, format: Format, seed: String? = nil, source: [String]? = nil, wish text: String = "", fitFeed: Bool = false) async -> PhotoSet? {
         guard !isMaking else { return nil }
         guard setsLeft != 0 else { return nil }
         notFound = nil
@@ -145,16 +147,30 @@ final class AppModel {
             await scanner.prepare(source, seconds: 12) { preparing = ($0, source.count) }
             preparing = nil
         }
+        let wish = Wish(text)
+        let wished = await wishes(wish, among: source ?? scanner.order)
+        if !wish.isEmpty {
+            let fits = SetBuilder.fitting(scanner.photos(source).filter { !excluded.contains($0.id) }, wished).count
+            guard fits >= SetBuilder.smallest else {
+                notFound = (fits == 0 ? "No photos fit" : fits == 1 ? "Only 1 photo fits" : "Only \(fits) photos fit") + " “\(text.trimmingCharacters(in: .whitespaces))”" + (source == nil ? "" : " here") + ". Try fewer or other words."
+                return nil
+            }
+        }
         let request = SetRequest(lens: lens, count: count, seed: seed, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
-                                 feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], roll: UInt64(Date().timeIntervalSince1970 * 10))
+                                 feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], wished: wished, roll: UInt64(Date().timeIntervalSince1970 * 10))
         let builder = source.map { ids in SetBuilder(photos: scanner.photos(ids + (seed.map { ids.contains($0) ? [] : [$0] } ?? []))) } ?? self.builder
         guard let built = await Task.detached(priority: .userInitiated, operation: { builder.build(request) }).value else {
-            notFound = seed == nil ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
+            notFound = !wish.isEmpty ? "The photos that fit those words don't look alike enough for a set. Try another kind, or other words." : seed == nil ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
                 : "Nothing else in your library goes with that photo closely enough. Try another kind of match."
             return nil // nothing found, nothing counted
         }
         await scanner.detail(built.ids)
-        let set = PhotoSet(title: Words.title(for: built.ids.compactMap { traits[$0] }, lens: lens), lens: lens, photos: built.ids, match: built.match, format: format)
+        var set = PhotoSet(title: Words.title(for: built.ids.compactMap { traits[$0] }, lens: lens), lens: lens, photos: built.ids, match: built.match, format: format)
+        if !wish.isEmpty {
+            let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            set.wish = words
+            set.title = words.prefix(1).uppercased() + words.dropFirst().prefix(48)
+        }
         saved.sets.insert(set, at: 0)
         if !pro.isPro {
             weekly.use()
@@ -162,6 +178,18 @@ final class AppModel {
         }
         save()
         return set
+    }
+
+    /// How well photos fit what was typed.
+    private func wishes(_ wish: Wish, among ids: [String]) async -> [String: Float] {
+        guard !wish.isEmpty else { return [:] }
+        let meanings = await Task.detached { Meanings.of(wish.subjects) }.value
+        if !wish.subjects.isEmpty {
+            // What's in a photo is only known after the second pass, so the ones from the right time go first.
+            let waiting = ids.filter { id in traits[id].map { !$0.isJudged && wish.score($0, meanings: meanings) ?? 0 > 0 } ?? false }
+            await scanner.prepare(Array(waiting.prefix(1500)), seconds: 10)
+        }
+        return Dictionary(ids.compactMap { id in traits[id].flatMap { wish.score($0, meanings: meanings) }.map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
     func set(_ id: UUID) -> PhotoSet? { saved.sets.first { $0.id == id } }
@@ -183,8 +211,14 @@ final class AppModel {
     func photos(_ set: PhotoSet) -> [PhotoTraits] { set.photos.compactMap { traits[$0] } }
 
     func alternatives(for photo: String, in set: PhotoSet) async -> [PhotoTraits] {
-        let builder = self.builder, excluded = self.excluded
-        return await Task.detached(priority: .userInitiated) { builder.alternatives(for: photo, in: set.photos, lens: set.lens, excluded: excluded) }.value
+        var builder = self.builder
+        let excluded = self.excluded
+        if let text = set.wish {
+            let fitting = SetBuilder.fitting(builder.photos, await wishes(Wish(text), among: scanner.order)), here = Set(fitting.map(\.id))
+            builder = SetBuilder(photos: fitting + set.photos.filter { !here.contains($0) }.compactMap { traits[$0] })
+        }
+        let found = builder
+        return await Task.detached(priority: .userInitiated) { found.alternatives(for: photo, in: set.photos, lens: set.lens, excluded: excluded) }.value
     }
 
     func neverSuggest(_ photo: String) { saved.never.insert(photo); save() }

@@ -83,7 +83,7 @@ final class CuratorUITests: XCTestCase {
     func testASetFromAnAlbum() {
         start("pro")
         tab("Browse")
-        let album = app.descendants(matching: .any).matching(identifier: "gallery").matching(NSPredicate(format: "label BEGINSWITH 'Studio'")).firstMatch
+        let album = app.descendants(matching: .any).matching(identifier: "gallery").matching(NSPredicate(format: "label CONTAINS 'Studio'")).firstMatch
         for _ in 0..<5 where !(album.waitForExistence(timeout: 5) && album.isHittable) { app.swipeUp() }
         shot("10-browse")
         XCTAssertTrue(app.staticTexts["Trips"].exists || app.staticTexts["Albums"].exists)
@@ -97,6 +97,25 @@ final class CuratorUITests: XCTestCase {
         app.buttons["findSet"].tap()
         XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from the album")
         shot("12-album-set", after: 3)
+    }
+
+    /// Words decide which photos can be in a set, and words that fit nothing don't make one.
+    func testASetFromWords() {
+        start("pro")
+        app.buttons["makeSet"].tap()
+        let field = app.descendants(matching: .any).matching(identifier: "wish").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("green giraffes in 1999\n")
+        app.buttons["findSet"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No photos fit'")).firstMatch.waitForExistence(timeout: 30))
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "black and white\n")
+        XCTAssertTrue(app.staticTexts["Looking for: black and white"].waitForExistence(timeout: 10))
+        shot("13-words")
+        app.buttons["findSet"].tap()
+        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from words")
+        shot("14-words-set", after: 3)
     }
 
     /// The free plan stops at 3 sets a week and opens the Pro page.

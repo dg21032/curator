@@ -177,7 +177,7 @@ struct BrowseView: View {
                     ForEach(galleries) { one in
                         NavigationLink(value: one) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: one.cover, side: 500) }.clipped().padding(.bottom, 4)
+                                Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: one.cover, side: 500) }.clipped().padding(.bottom, 4).accessibilityHidden(true)
                                 Text(one.title).font(.subheadline.weight(.medium)).lineLimit(2)
                                 Text("\(one.count.formatted()) photos").font(.footnote).foregroundStyle(.secondary)
                             }
