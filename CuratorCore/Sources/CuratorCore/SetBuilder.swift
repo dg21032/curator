@@ -154,8 +154,8 @@ public struct SetBuilder: Sendable {
             } else if score > (again?.score ?? -.infinity) { again = (set, score) }
         }
         if let best { return finish(best.ids) }
-        // Somebody who asks for something in particular gets it, even a second time.
-        guard let again, !request.wished.isEmpty || pool.count < 40 else { return nil }
+        // Nearly the same as before beats nothing at all.
+        guard let again else { return nil }
         var set = finish(again.ids)
         set.isRepeat = true
         return set

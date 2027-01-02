@@ -430,7 +430,7 @@ final class AppModel {
             for (lens, builder, count) in [(Lens.story, all, 10), (.blend, new, 7), (.color, all, 7)] {
                 var request = SetRequest(lens: lens, count: count, excluded: out.union(made.flatMap(\.0.ids)), earlier: earlier, roll: roll)
                 request.vibe = vibe
-                guard let set = builder.build(request), set.ids.count >= 4 else { continue }
+                guard let set = builder.build(request), !set.isRepeat, set.ids.count >= 4 else { continue }
                 made.append((set, lens))
                 earlier.append(Set(set.ids))
             }

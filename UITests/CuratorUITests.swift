@@ -124,6 +124,7 @@ final class CuratorUITests: XCTestCase {
         app.buttons["look-Film"].tap()
         shot("5-style", after: 4)
         app.buttons["look-None"].tap()
+        app.buttons["adjust-match"].tap()
         let ruler = app.descendants(matching: .any).matching(identifier: "ruler-match").firstMatch
         need(ruler, "the ruler")
         ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.7)))
@@ -135,6 +136,7 @@ final class CuratorUITests: XCTestCase {
         // One photo with a style of its own.
         tiles.element(boundBy: 2).tap()
         need(stage, "the photo to style")
+        app.buttons["adjust-looks"].tap()
         app.buttons["look-Mono"].tap()
         need(app.buttons["sameAsRest"], "the way back to the shared style")
         shot("5-style-one", after: 3)

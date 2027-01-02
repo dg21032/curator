@@ -122,30 +122,61 @@ struct StylePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             who
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(starts, id: \.name) { start in
-                        let isOn = isLike(start.look)
-                        Button { state.isComparing = false; state.live = nil; edit { set in var new = start.look; new.match = state.look(set).match; state.apply(new, to: &set) } } label: {
-                            Text(start.name).marking(isOn ? .black : Kit.bone).padding(.horizontal, 12).frame(minHeight: 44).background(isOn ? Kit.bone : Kit.raised).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isOn ? .isSelected : [])
-                        .accessibilityIdentifier("look-\(start.name)")
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
             if showsAll {
+                looks
                 ForEach(EditorState.Adjustment.allCases) { ruler($0) }
             } else {
-                Choices(all: EditorState.Adjustment.allCases.map { ($0, $0.title) }, current: state.adjustment, marked: Set(EditorState.Adjustment.allCases.filter { look[keyPath: $0.path] != 0 })) { state.adjustment = $0 }
-                ruler(state.adjustment)
+                chips
+                if state.showsLooks { looks.frame(minHeight: 66) } else { ruler(state.adjustment) }
             }
             if set.copiesLook, !pro.isPro {
                 Button { model.paywall = .matchEdit } label: { Text("Copying a look is a preview here. Saving it is part of Pro.").font(Kit.text(13, .footnote)).underline().foregroundStyle(Kit.steel) }
             }
         }
+    }
+
+    private var looks: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(starts, id: \.name) { start in
+                    let isOn = isLike(start.look)
+                    Button { state.isComparing = false; state.live = nil; edit { set in var new = start.look; new.match = state.look(set).match; state.apply(new, to: &set) } } label: {
+                        Text(start.name).marking(isOn ? .black : Kit.bone).padding(.horizontal, 12).frame(minHeight: 44).background(isOn ? Kit.bone : Kit.raised).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                    .accessibilityIdentifier("look-\(start.name)")
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    /// Looks first, then each thing that can be adjusted.
+    private var chips: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 20) {
+                chip("Looks", id: "looks", isOn: state.showsLooks, isMarked: false) { state.showsLooks = true }
+                ForEach(EditorState.Adjustment.allCases) { one in
+                    chip(one.title, id: one.rawValue, isOn: !state.showsLooks && state.adjustment == one, isMarked: look[keyPath: one.path] != 0) { state.showsLooks = false; state.adjustment = one }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func chip(_ title: String, id: String, isOn: Bool, isMarked: Bool, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 5) {
+                Text(title).link(isOn ? Kit.bone : Kit.steel)
+                if isMarked { Circle().fill(Kit.signal).frame(width: 5, height: 5) }
+            }
+            .overlay(alignment: .bottom) { if isOn { Rectangle().fill(Kit.signal).frame(height: 2) } }
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isMarked ? "Changed" : "")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier("adjust-\(id)")
     }
 
     private func ruler(_ one: EditorState.Adjustment) -> some View {
@@ -160,11 +191,11 @@ struct StylePanel: View {
         }
             if one == .match {
                 HStack {
-                    Text(isLeading ? "This is the photo being copied, so it doesn't change." : "Gives photos the light and color of photo \(leader).").hint()
+                    Text(isLeading ? "This is the photo being copied, so it doesn't change." : "Gives photos the light and color of photo \(leader).").hint().fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button { state.close(); state.isChoosingSource = true; state.say("Tap the photo whose look you want") } label: { Text("Choose photo").link() }.accessibilityIdentifier("chooseSource")
                 }
-            } else { Text(one.detail).hint() }
+            } else if showsAll { Text(one.detail).hint() }
         }
     }
 }

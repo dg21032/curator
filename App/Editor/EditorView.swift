@@ -176,7 +176,6 @@ struct EditorView: View {
                 Filmstrip(set: set, state: state, current: current(set))
                 CropPanel(set: set, current: current(set), edit: edit).padding(.horizontal, 16)
             case .style:
-                if state.isOpen { Filmstrip(set: set, state: state, current: current(set)) }
                 StylePanel(set: set, state: state, edit: edit, showsAll: false).padding(.horizontal, 16)
             case .sound: EmptyView()
             }

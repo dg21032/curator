@@ -85,6 +85,8 @@ final class EditorState {
         noting = Task { try? await Task.sleep(for: .seconds(2.2)); if !Task.isCancelled { note = nil } }
     }
     var adjustment = Adjustment.match
+    /// Ready-made looks, or one ruler. Both at once would leave no room for the photo on a closed phone.
+    var showsLooks = true
     /// The next best photos for this set, a handful at a time.
     private(set) var spares: [String] = []
     private(set) var isLooking = false
