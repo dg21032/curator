@@ -276,7 +276,7 @@ public final class Atlas: Sendable {
         if text.utf8.allSatisfy({ $0 < 128 }) {
             return String(decoding: text.utf8.lazy.compactMap { c -> UInt8? in c == 39 ? nil : c == 45 ? 32 : (65...90).contains(c) ? c + 32 : c }, as: UTF8.self)
         }
-        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "'", with: "").lowercased()
+        return text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "'", with: "").lowercased()
     }
 
     private static func title(_ name: String) -> String {
