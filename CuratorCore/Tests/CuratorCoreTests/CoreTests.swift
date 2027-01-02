@@ -110,6 +110,21 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testASetIsNeverPaddedWithPhotosThatDontMatch() {
+        let builder = SetBuilder(photos: library())
+        for lens in [Lens.blend, .color, .edit] {
+            let set = builder.build(SetRequest(lens: lens, count: 18))!
+            XCTAssertLessThanOrEqual(set.ids.count, 10, "\(lens)")
+            XCTAssertEqual(Set(set.ids.map { $0.prefix(4) }).count, 1, "\(lens) mixed \(set.ids)")
+        }
+    }
+
+    func testHueDecidesMoreThanLightness() {
+        let orange = photo("a", pixels(0.9, 0.55, 0.25)), pale = photo("b", pixels(0.98, 0.7, 0.42)), green = photo("c", pixels(0.45, 0.68, 0.4))
+        XCTAssertGreaterThan(Similarity.color(orange, pale), 0.5)
+        XCTAssertLessThan(Similarity.color(orange, green), 0.35)
+    }
+
     func testANewSetIsNotTheLastOneAgain() {
         let builder = SetBuilder(photos: library())
         let first = Set(builder.build(SetRequest(lens: .blend, count: 6))!.ids)

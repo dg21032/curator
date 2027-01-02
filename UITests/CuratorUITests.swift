@@ -32,7 +32,16 @@ final class CuratorUITests: XCTestCase {
         }
     }
 
-    private func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+    // iPhone Duo has its toolbar and tabs down the side, outside the usual bars.
+    private func back() {
+        let button = app.buttons["BackButton"].firstMatch
+        (button.exists ? button : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(app.buttons["makeSet"].waitForExistence(timeout: 15))
+    }
+    private func tab(_ name: String) {
+        let button = app.tabBars.buttons[name]
+        (button.exists ? button : app.buttons[name].firstMatch).tap()
+    }
 
     /// Make a set, swap a photo, match the edit and save it to Photos.
     func testASetFromStartToFinish() {
@@ -64,9 +73,9 @@ final class CuratorUITests: XCTestCase {
         back()
         for kind in ["Edit", "Best match"] { makeSet(kind); back() }
         shot("7-sets", after: 4)
-        app.tabBars.buttons["Feed"].tap()
+        tab("Feed")
         shot("8-feed", after: 4)
-        app.tabBars.buttons["Settings"].tap()
+        tab("Settings")
         shot("9-settings")
     }
 

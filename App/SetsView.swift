@@ -10,7 +10,7 @@ struct SetsView: View {
     /// Two columns with the fold between them, or one.
     private var columns: [GridItem] {
         guard room.isWide else { return [GridItem(.flexible())] }
-        return [GridItem(.fixed(max(0, room.middle - Room.gap / 2)), spacing: Room.gap), GridItem(.flexible())]
+        return [GridItem(.fixed(max(0, room.middle - Room.gap / 2)), spacing: Room.gap, alignment: .top), GridItem(.flexible(), alignment: .top)]
     }
 
     var body: some View {
@@ -190,7 +190,7 @@ struct MakeSetView: View {
                     if start != nil, seed == nil { Button("Use any photo") { picked = nil } }
                 }
                 Section {
-                    Stepper(value: $count, in: 3...20) { LabeledContent("Photos", value: "\(count)") }
+                    Stepper(value: $count, in: 3...20) { LabeledContent("Photos", value: "Up to \(count)") }
                     Picker("Shape", selection: $format) { ForEach(Format.allCases) { Text($0.title).tag($0) } }
                     Toggle(isOn: Binding(get: { fitFeed }, set: { on in
                         if on, !pro.isPro { dismiss(); model.showPro(.feed) } else { fitFeed = on }
@@ -201,7 +201,7 @@ struct MakeSetView: View {
                         }
                     }
                     .disabled(pro.isPro && model.feed.isEmpty)
-                }
+                } footer: { Text("A set is smaller when fewer photos truly match.") }
             }
             .scrollContentBackground(.hidden)
             .background(Color.paper)

@@ -55,10 +55,14 @@ public struct BuiltSet: Sendable {
 }
 
 public enum Similarity {
-    public static func color(_ x: PhotoTraits, _ y: PhotoTraits) -> Float { max(0, 1 - Palette.distance(x.palette, y.palette) / 0.3) }
+    /// Matching palettes are up to about 0.1 apart (0.68 here) and clearly different ones over 0.2 (0.21).
+    public static func color(_ x: PhotoTraits, _ y: PhotoTraits) -> Float { expf(-powf(Palette.distance(x.palette, y.palette) / 0.16, 2)) }
     public static func edit(_ x: PhotoTraits, _ y: PhotoTraits) -> Float { expf(-0.5 * powf(x.grade.distance(to: y.grade), 2)) }
     public static func content(_ x: PhotoTraits, _ y: PhotoTraits) -> Float {
-        if let x = x.content, let y = y.content, let s = x.similarity(to: y) { return max(0, s) }
+        if let x = x.content, let y = y.content, let s = x.similarity(to: y) {
+            // Vision gives unrelated photos about 0.53, so that has to count as nearly nothing.
+            return min(max((s - 0.45) / 0.5, 0), 1)
+        }
         // Without the model's numbers, shared labels are the next best thing.
         let a = Set(x.labels), b = Set(y.labels)
         guard !a.isEmpty, !b.isEmpty else { return 0 }
@@ -107,7 +111,7 @@ public struct SetBuilder: Sendable {
             let quality = set.reduce(Float(0)) { $0 + $1.quality } / size
             var score: Float = coherence(set, lens: request.lens) + 0.25 * quality
             score -= overlap * 1.5
-            score -= (1 - size / Float(request.count)) * 0.5
+            score -= (1 - size / Float(request.count)) * 0.25 // a smaller set that matches beats a full one that doesn't
             if !request.feed.isEmpty {
                 let fits = set.reduce(Float(0)) { total, p in total + fit(p, feed: request.feed) } / size
                 score += 0.8 * fits
@@ -171,8 +175,8 @@ public struct SetBuilder: Sendable {
             guard let d = x.date, let e = y.date else { return false }
             return abs(d.timeIntervalSince(e)) < 4 && Similarity.color(x, y) > 0.9
         }
-        guard let d = x.date, let e = y.date, abs(d.timeIntervalSince(e)) < 600 else { return same > 0.97 }
-        return same > 0.9
+        guard let d = x.date, let e = y.date, abs(d.timeIntervalSince(e)) < 600 else { return same > 0.985 }
+        return same > 0.93
     }
 
     /// Starting photos spread over the whole library, so sets aren't always built around the same few.
@@ -208,7 +212,7 @@ public struct SetBuilder: Sendable {
         }
         let scored = near.map { ($0, Similarity.score(seed, $0, lens: lens)) }.sorted { $0.1 > $1.1 }
         // Only the closest few dozen matter, which keeps big libraries fast.
-        var rest = scored.prefix(max(40, request.count * 6)).filter { $0.1 > Self.floor(lens) }.map { (photo: $0.0, sum: $0.1, closest: Similarity.content(seed, $0.0)) }
+        var rest = scored.prefix(max(40, request.count * 6)).filter { $0.1 > Self.floor(lens) }.map { (photo: $0.0, sum: $0.1, worst: $0.1, closest: Similarity.content(seed, $0.0)) }
         var set = [seed]
         while set.count < request.count, !rest.isEmpty {
             var best = -1
@@ -223,10 +227,12 @@ public struct SetBuilder: Sendable {
             }
             let pick = rest.remove(at: best)
             if set.contains(where: { isRepeat($0, pick.photo) }) { continue }
-            guard pick.sum / Float(set.count) > Self.floor(lens) else { continue }
+            guard pick.sum / Float(set.count) > Self.floor(lens), pick.worst > Self.floor(lens) * 0.75 else { continue }
             set.append(pick.photo)
             for i in rest.indices {
-                rest[i].sum += Similarity.score(pick.photo, rest[i].photo, lens: lens)
+                let score = Similarity.score(pick.photo, rest[i].photo, lens: lens)
+                rest[i].sum += score
+                rest[i].worst = min(rest[i].worst, score)
                 rest[i].closest = max(rest[i].closest, Similarity.content(pick.photo, rest[i].photo))
             }
         }
@@ -236,9 +242,10 @@ public struct SetBuilder: Sendable {
     /// Below this, photos don't look like they belong together.
     private static func floor(_ lens: Lens) -> Float {
         switch lens {
-        case .blend: 0.38
-        case .color, .edit: 0.5
-        case .subject: 0.35
+        case .blend: 0.45
+        case .color: 0.5
+        case .edit: 0.55
+        case .subject: 0.4
         case .moment: 0.15
         }
     }

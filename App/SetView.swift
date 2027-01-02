@@ -109,6 +109,7 @@ struct SetView: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $current)
         .scrollIndicators(.hidden)
+        .clipped() // or the next photo shows under iPhone Duo's status bar
         .aspectRatio(set.format.aspect ?? 0.8, contentMode: .fit)
         .overlay(alignment: .topTrailing) {
             Text("\((set.photos.firstIndex(of: current ?? "") ?? 0) + 1)/\(set.photos.count)")

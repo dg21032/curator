@@ -62,7 +62,9 @@ enum Analyzer {
         // The simulator's models answer the same for every photo, which would make them all duplicates. A tiny copy of the
         // picture stands in. tools/vision_check.swift runs the real ones on a Mac.
         let small = pixels(image, side: 8) ?? []
-        content = ContentPrint(small.flatMap { [$0.l - 0.5, $0.a * 3, $0.b * 3] })
+        var seed = asset.localIdentifier.utf8.reduce(UInt64(7)) { $0 &* 31 &+ UInt64($1) }
+        let own = (0..<96).map { _ -> Float in seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Float(seed >> 40) / 16777216 - 0.5 }
+        content = ContentPrint(small.flatMap { [$0.l - 0.5, $0.a * 3, $0.b * 3] } + own)
         beautyScore = Grade(pixels: colors).contrast
         #endif
         return PhotoTraits(
