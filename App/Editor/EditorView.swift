@@ -60,7 +60,7 @@ struct EditorView: View {
         .overlay { if let drag = state.drag { Held(drag: drag, set: set) } }
         .coordinateSpace(.named("editor"))
         .measures($room)
-        .background(Kit.stage.ignoresSafeArea())
+        .background { Kit.stage.ignoresSafeArea(); KeepsSwipes().frame(width: 0, height: 0).accessibilityHidden(true) }
         .environment(\.colorScheme, .dark)
         .tint(Kit.bone)
         .navigationTitle(set.title)

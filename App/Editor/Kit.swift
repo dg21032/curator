@@ -101,3 +101,25 @@ struct Ruler: View {
         .accessibilityIdentifier("ruler-\(name)")
     }
 }
+
+/// From iOS 26, a swipe to the right anywhere on a page goes back, which would take photos and rulers out of someone's
+/// fingers. While the editor is open, only a swipe from the edge does.
+struct KeepsSwipes: UIViewControllerRepresentable {
+    final class Finder: UIViewController {
+        private weak var bar: UINavigationController?
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            bar = navigationController ?? parent?.navigationController
+            set(false)
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            set(true)
+        }
+        private func set(_ isOn: Bool) { if #available(iOS 26, *) { bar?.interactiveContentPopGestureRecognizer?.isEnabled = isOn } }
+    }
+
+    func makeUIViewController(context: Context) -> Finder { Finder() }
+    func updateUIViewController(_ controller: Finder, context: Context) {}
+}

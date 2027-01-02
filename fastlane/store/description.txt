@@ -1,13 +1,16 @@
-Your camera roll already has good posts in it. Curator finds the photos that go together.
+Turn your camera roll into sets worth posting.
+Curator finds photos that go together, by color, edit, subject or moment, and puts them in order.
+Your photos are never uploaded, and there's no account.
 
-Pick what they should share, and Curator builds the set: the same colors, the same edit, the same subject, or one day's best shots. It puts the strongest photo first and orders the rest so the colors flow.
+A few sets are ready when you open it. Or say what you're after, and make and change as many as you like.
 
 SETS
 • Best match, Color, Edit, Subject or Moment
+• Story: a trip or a month, told in order
 • 3 to 20 photos
-• Start from one photo and find the rest
-• Or describe it: “moody beach at sunset”, “green film look, last summer”
-• Burst duplicates, screenshots and receipts are skipped
+• Start from up to six photos and find the rest
+• Or describe it: “moody beach at sunset”, “rainy France”, “dog in the snow”
+• Screenshots and burst duplicates are left out
 
 BROWSE
 • Favorites, star ratings, albums and trips
@@ -15,22 +18,22 @@ BROWSE
 • Make a set from any of them
 
 MAKE IT YOURS
-• Swap any photo for the next best match
-• Drag to reorder
-• 4:5, 3:4, 1:1, 9:16 or as shot, cropped around the subject
-• See how alike the colors and edits are
+• Drag photos around one board, and drag in others that fit
+• 4:5, 3:4, 1:1, 9:16 or as shot, cropped around the subject, or move and zoom each crop yourself
+• Warmth, contrast, fade and color for the whole set
+• Undo anything
 
 READY TO POST
 • Save a finished set to Photos, in order
 • Song ideas to suit the mood, with previews
-• Check a set against your feed before you post it
+• Plan sets above your feed, in the order you'll post them
 • Posted photos aren't suggested again
 
 PRIVATE
 Photos are looked at on your iPhone and never uploaded. There's no account and no tracking.
 
 CURATOR PRO
-The free plan makes 3 new sets a week. Pro adds unlimited sets, export with matched edits, sets that fit your feed, more songs, and caption ideas on iPhones with Apple Intelligence.
+Making and editing sets is free, and the free plan saves 3 a week. Pro saves as many as you want, and adds export with matched edits, sets that fit your feed, and caption ideas on iPhones with Apple Intelligence.
 
 Pro is a subscription, monthly or yearly. It renews until you cancel, which you can do any time in your Apple account settings.
 

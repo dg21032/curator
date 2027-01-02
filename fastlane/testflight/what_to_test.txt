@@ -1,8 +1,16 @@
-New: describe the set you want, like "moody beach at sunset" or "green film look, last summer". It's optional.
+A new set editor:
+- Arrange: drag photos around the board. Tap one, then one under "Also fits", to swap. Drag down to take one out.
+- Crop: move and zoom each photo.
+- Style: looks and rulers for the whole set. Hold a photo to compare.
+- Undo and redo.
 
-Faster scanning, and a new Browse tab:
-- Sets by color, edit or day work as soon as colors are read, long before the whole scan is done.
-- Browse: favorites, star ratings, trips and albums. Open one and tap "Make a set from this".
-- People (iOS 27): turn it on in Browse, then name who you see.
-- During a scan, tap "Finish while I do something else" and leave the app.
-- Settings shows how many photos a second your iPhone reads.
+Also new:
+- "Ready for you": sets made without asking.
+- Story: a trip or a month in order.
+- Start from up to 6 photos.
+- Prompts: try "dog", "rainy France", "last weekend", "beach without people".
+- Making sets is free. Only saving counts, 3 a week.
+- Feed: add sets to a plan and drag to reorder.
+- Fixed: pages staying too wide after closing iPhone Duo.
+
+The first launch looks at your photos again to understand words, so give it some time.

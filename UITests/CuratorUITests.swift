@@ -87,7 +87,8 @@ final class CuratorUITests: XCTestCase {
         need(stage, "the photo to crop")
         Thread.sleep(forTimeInterval: 2)
         stage.pinch(withScale: 1.8, velocity: 1)
-        stage.swipeLeft()
+        stage.swipeRight() // must move the photo, not go back
+        need(stage, "the editor after a swipe to the right", timeout: 3)
         shot("5-crop")
         app.buttons["tool-style"].tap()
         app.buttons["look-Film"].tap()
