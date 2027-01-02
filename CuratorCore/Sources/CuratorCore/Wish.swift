@@ -52,8 +52,8 @@ public struct Wish: Sendable, Equatable {
 
     /// `here` is where the person's photos were taken. It helps tell places from ordinary words.
     public init(_ text: String, here: Set<Spot> = [], now: Date = Date(), calendar: Calendar = .current) {
-        let typed = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
-        var (kept, without) = Self.split(typed)
+        let raw = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
+        var (kept, without) = Self.split(raw)
         avoided = without
         kept = Self.joined(kept)
         var (found, left) = Atlas.shared.places(in: kept, here: here)
