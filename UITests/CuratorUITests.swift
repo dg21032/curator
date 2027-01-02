@@ -20,6 +20,13 @@ final class CuratorUITests: XCTestCase {
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
 
+    /// Saves what's on the page as text when something is missing.
+    private func need(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 15) {
+        if element.waitForExistence(timeout: timeout) { return }
+        if let folder = ProcessInfo.processInfo.environment["SHOTS"] { try? app.debugDescription.write(toFile: folder + "/missing.txt", atomically: true, encoding: .utf8) }
+        XCTFail("Missing: \(what)")
+    }
+
     private func makeSet(_ kind: String) {
         app.buttons["makeSet"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", kind)).firstMatch
@@ -85,6 +92,7 @@ final class CuratorUITests: XCTestCase {
         tab("Browse")
         let album = app.descendants(matching: .any).matching(identifier: "gallery").matching(NSPredicate(format: "label CONTAINS 'Studio'")).firstMatch
         for _ in 0..<5 where !(album.waitForExistence(timeout: 5) && album.isHittable) { app.swipeUp() }
+        need(album, "the Studio album")
         shot("10-browse")
         XCTAssertTrue(app.staticTexts["Trips"].exists || app.staticTexts["Albums"].exists)
         album.tap()
@@ -108,10 +116,10 @@ final class CuratorUITests: XCTestCase {
         field.tap()
         field.typeText("green giraffes in 1999\n")
         app.buttons["findSet"].tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No photos fit'")).firstMatch.waitForExistence(timeout: 30))
+        need(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No photos fit'")).firstMatch, "the message that nothing fits", timeout: 30)
         field.tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "black and white\n")
-        XCTAssertTrue(app.staticTexts["Looking for: black and white"].waitForExistence(timeout: 10))
+        need(app.staticTexts["Looking for: black and white"], "what was understood")
         shot("13-words")
         app.buttons["findSet"].tap()
         XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from words")

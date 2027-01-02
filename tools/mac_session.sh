@@ -36,7 +36,6 @@ vision() { # the real models, on this Mac, with the samples, the simulator's own
   find "$HOME/Library/Developer/CoreSimulator/Devices/$D/data/Media/DCIM" -iname 'IMG_0*' \( -iname '*.jpg' -o -iname '*.heic' \) 2> /dev/null | grep -vE 'IMG_00(0[7-9]|[1-9])' | head -8 | while read -r f; do cp "$f" "$RUNNER_TEMP/real/"; done
   cp Samples/00-gold.jpg "$RUNNER_TEMP/real/a-copy.jpg"; sips -c 1150 860 "$RUNNER_TEMP/real/a-copy.jpg" --out "$RUNNER_TEMP/real/b-copy.jpg" > /dev/null
   swiftc -O tools/vision_check.swift -o "$RUNNER_TEMP/check" 2>> "$out/vision_mac.txt" && limit 400 "$RUNNER_TEMP/check" Samples/*.jpg "$RUNNER_TEMP"/real/*.* >> "$out/vision_mac.txt" 2>&1
-  swiftc -O tools/words_check.swift -o "$RUNNER_TEMP/words" 2>> "$out/words.txt" && limit 200 "$RUNNER_TEMP/words" >> "$out/words.txt" 2>&1
   touch "$RUNNER_TEMP/real/done"
 }
 ready() { # installs the app and lets it measure the sample photos first, because that keeps every core of this small Mac busy
@@ -61,6 +60,7 @@ taps() { # folder for pictures, then test names
   for report in $(find ~/Library/Logs/DiagnosticReports -name 'Curator*.ips' -newer "$out/sha.txt" 2>/dev/null | head -2); do
     grep -oE '"(symbol|sourceFile|sourceLine|type|signal|indicator)" ?: ?("[^"]*"|[0-9]+)' "$report" | head -70 | tr '\n' ' ' >> "$out/crashes.txt"; echo >> "$out/crashes.txt"
   done
+  [ -f "$folder/missing.txt" ] && mv "$folder/missing.txt" "$out/missing.txt"
   grep -q "TEST EXECUTE SUCCEEDED" test.log
 }
 
@@ -106,6 +106,8 @@ while :; do
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
       vision
+      # Only when asked, because it's only for choosing a limit.
+      echo "$message" | grep -qF "[words]" && swiftc -O tools/words_check.swift -o "$RUNNER_TEMP/words" 2>> "$out/words.txt" && limit 200 "$RUNNER_TEMP/words" >> "$out/words.txt" 2>&1
       taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testTheFreePlanStopsAtThree && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       [ -n "$passed" ] && { duo "$out/shots/duo" || passed=""; }
