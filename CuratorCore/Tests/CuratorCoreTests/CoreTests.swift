@@ -414,6 +414,14 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(found, ["camera1": paris, "camera2": rome])
     }
 
+    func testAWholeLibraryGetsTheSamePlaces() {
+        let all = (0..<400).map { (id: "p\($0)", latitude: 40.70 + Double($0 % 20) / 1000, longitude: -74 + Double($0 / 20) / 1000) } + [(id: "sea", latitude: 0, longitude: -140), (id: "bad", latitude: Double.nan, longitude: 0)]
+        let found = Atlas.shared.spots(all)
+        XCTAssertEqual(found.count, 400); XCTAssertNil(found["sea"])
+        for one in all.prefix(400) { XCTAssertEqual(found[one.id]!.country, at(one.latitude, one.longitude).country); XCTAssertEqual(found[one.id]!.latitude, Float(one.latitude)) }
+        for (name, plain) in [("São Paulo", "sao paulo"), ("Stratford-upon-Avon", "stratford upon avon"), ("Coeur d'Alene", "coeur dalene"), ("PARIS", "paris")] { XCTAssertEqual(Atlas.plain(name), plain) }
+    }
+
     func testPlacesAreQuick() {
         let start = Date()
         for i in 0..<3000 { _ = Atlas.shared.spot(latitude: 35 + Double(i % 200) / 10, longitude: Double(i % 300) / 10) }

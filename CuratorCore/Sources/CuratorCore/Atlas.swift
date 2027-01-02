@@ -118,6 +118,21 @@ public final class Atlas: Sendable {
         return nil
     }
 
+    /// The same for a whole library. Photos within about a kilometer share one answer, because most were taken near others.
+    public func spots(_ all: [(id: String, latitude: Double, longitude: Double)]) -> [String: Spot] {
+        var found: [String: Spot] = [:], known: [Int: Spot?] = [:]
+        for one in all where one.latitude.isFinite && one.longitude.isFinite {
+            let key = Int((one.latitude * 100).rounded()) * 100_000 + Int((one.longitude * 100).rounded())
+            let near = known[key] ?? spot(latitude: one.latitude, longitude: one.longitude)
+            known[key] = .some(near)
+            guard var near else { continue }
+            near.latitude = Float(one.latitude)
+            near.longitude = Float(one.longitude)
+            found[one.id] = near
+        }
+        return found
+    }
+
     public func country(_ spot: Spot) -> String { countries.indices.contains(spot.country) ? Self.shortNames[countries[spot.country].code] ?? countries[spot.country].name : "" }
 
     /// The name people would give it: the biggest town whose surroundings it's in, or else the nearest one.
@@ -257,6 +272,10 @@ public final class Atlas: Sendable {
     }
 
     static func plain(_ text: some StringProtocol) -> String {
+        // Most names are plain letters already, and going through all of Unicode for 170,000 of them takes a second.
+        if text.utf8.allSatisfy({ $0 < 128 }) {
+            return String(decoding: text.utf8.lazy.compactMap { c -> UInt8? in c == 39 ? nil : c == 45 ? 32 : (65...90).contains(c) ? c + 32 : c }, as: UTF8.self)
+        }
         text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "'", with: "").lowercased()
     }
 

@@ -133,13 +133,12 @@ final class Scanner {
         let known = spots, list = ids.compactMap { assets[$0] }
         (self.spots, self.here, self.commonPlaces) = await Task.detached { () -> ([String: Spot], Set<Spot>, [String]) in
             let atlas = Atlas.shared
-            var found: [String: Spot] = [:], all: [(id: String, date: Date, spot: Spot?)] = []
+            let places = list.compactMap { asset in asset.location.map { (id: asset.localIdentifier, latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude) } }
+            var found = atlas.spots(places.filter { known[$0.id] == nil }), all: [(id: String, date: Date, spot: Spot?)] = []
+            for one in places { if let old = known[one.id] { found[one.id] = old } }
             for asset in list {
                 let id = asset.localIdentifier
-                var spot: Spot?
-                if let at = asset.location?.coordinate { spot = known[id] ?? atlas.spot(latitude: at.latitude, longitude: at.longitude) }
-                found[id] = spot
-                if let date = asset.creationDate { all.append((id, date, spot)) }
+                if let date = asset.creationDate { all.append((id, date, found[id])) }
             }
             found.merge(Atlas.fill(all)) { own, _ in own }
             let here = Dictionary(found.values.map { ([Int($0.latitude * 10), Int($0.longitude * 10)], $0) }, uniquingKeysWith: { first, _ in first }).values
