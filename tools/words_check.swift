@@ -4,6 +4,7 @@ import Vision
 let labels = (try? VNClassifyImageRequest().supportedIdentifiers()) ?? []
 let vectors = NLEmbedding.wordEmbedding(for: .english)!
 print("labels", labels.count)
+print("ALL", labels.joined(separator: " "))
 for word in ["sea", "beach", "sunset", "puppy", "coffee", "street", "architecture", "forest", "snow", "party", "wedding", "food", "car", "flowers", "city", "hiking", "giraffe", "brutalist", "cafe", "skateboarding"] {
     var near: [(String, Double)] = []
     for label in labels {
