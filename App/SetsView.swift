@@ -31,7 +31,7 @@ struct SetsView: View {
             .measures($room)
             .background(Color.paper)
             .navigationTitle("Sets")
-            .navigationDestination(for: UUID.self) { SetView(id: $0) }
+            .navigationDestination(for: UUID.self) { EditorView(id: $0) }
             .safeAreaInset(edge: .bottom) { bar }
         }
         .sheet(isPresented: $isChoosing) { MakeSetView() }

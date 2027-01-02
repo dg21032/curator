@@ -71,7 +71,7 @@ duo() { # folder for pictures
   [ -d "$hinge" ] || { git clone -q https://github.com/artemnovichkov/hinge "$hinge" && git -C "$hinge" checkout -q 8dd901d7042e2235d94ec0476f027571147d4c10; }
   export HINGE_DEVICE=$D
   fold() { limit 60 "$hinge/bin/hinge" "$@" > /dev/null 2>> "$out/duo.txt"; }
-  show() { limit 60 xcrun simctl launch --terminate-running-process "$D" $BUNDLE_ID -plan pro -show "$1" > /dev/null; sleep "${2:-8}"; }
+  show() { limit 60 xcrun simctl launch --terminate-running-process "$D" $BUNDLE_ID -plan pro -show "$1" "${@:3}" > /dev/null; sleep "${2:-8}"; }
   snap() { fold screenshot "$to/$1.png"; xcrun simctl spawn "$D" launchctl list | grep -q "UIKitApplication:$BUNDLE_ID" || gone="$gone $1"; }
   fold close --wait; fold orient portrait
   xcrun simctl terminate "$D" $BUNDLE_ID 2> /dev/null; show sets 25
@@ -80,6 +80,9 @@ duo() { # folder for pictures
   for s in set sets browse feed; do show $s; snap "book-$s"; fold 100; sleep 3; snap "book-half-$s"; fold open; sleep 1; done
   fold orient landscape-left; sleep 3
   for s in set browse; do show $s; fold 100; sleep 3; snap "propped-$s"; fold open; sleep 1; done
+  # The editor's other pages, open and propped up.
+  for m in crop style sound; do show set 8 -mode $m; snap "book-set-$m"; done
+  fold orient landscape-left; show set 8 -mode style; fold 100; sleep 3; snap "propped-set-style"; fold open; fold orient portrait; sleep 2
   # Every page through opening and closing, without starting again. A page that measured wide must not stay wide.
   fold orient portrait; sleep 2
   for s in set sets browse gallery feed; do show $s; fold close --wait; sleep 3; snap "fold-$s-1-closed"; fold open --wait; sleep 3; snap "fold-$s-2-open"; done

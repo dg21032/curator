@@ -7,7 +7,9 @@ struct Photo: View {
     let id: String
     var format: Format = .original
     var side: CGFloat = 600
-    var shift: GradeShift?
+    var styling: Styling?
+    /// Where it's cropped, if somebody moved it.
+    var framing: Framing?
     @State private var image: UIImage?
     @State private var shown: UIImage?
     @State private var isMissing = false
@@ -24,8 +26,8 @@ struct Photo: View {
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isImage)
-        .task(id: "\(id)\(format.rawValue)\(Int(side))") { await load() }
-        .task(id: shift) { await edit() }
+        .task(id: key) { await load() }
+        .task(id: styling) { await edit(after: 0.06) }
     }
 
     private var traits: PhotoTraits? { model.traits[id] }
@@ -36,8 +38,10 @@ struct Photo: View {
         return what.isEmpty ? "Photo" : "Photo: \(what)"
     }
 
+    private var key: String { "\(id)|\(format.rawValue)|\(Int(side))" + (framing.map { "|\($0.x),\($0.y),\($0.zoom)" } ?? "") }
+
     private func load() async {
-        let key = "\(id)|\(format.rawValue)|\(Int(side))" as NSString
+        let key = self.key as NSString
         if let ready = Self.cache.object(forKey: key) {
             image = ready
         } else {
@@ -45,8 +49,8 @@ struct Photo: View {
                 if !Task.isCancelled { isMissing = image == nil }
                 return
             }
-            let focus = CGPoint(x: CGFloat(traits?.focusX ?? 0.5), y: CGFloat(traits?.focusY ?? 0.5)), format = self.format
-            let cropped = await Task.detached { Self.crop(found, to: format, focus: focus) }.value
+            let place = framing ?? Framing(x: Double(traits?.focusX ?? 0.5), y: Double(traits?.focusY ?? 0.5)), format = self.format
+            let cropped = await Task.detached { Self.crop(found, to: format, place) }.value
             Self.cache.setObject(cropped, forKey: key)
             image = cropped
         }
@@ -54,15 +58,18 @@ struct Photo: View {
         await edit()
     }
 
-    private func edit() async {
-        guard let image, let shift else { shown = nil; return }
-        let made = await Task.detached { Renderer.preview(image, shift: shift) }.value
+    /// Waits a moment while a control is moving, so a board full of photos doesn't redo each step.
+    private func edit(after seconds: Double = 0) async {
+        guard let image, let styling, !styling.isPlain else { shown = nil; return }
+        if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+        guard !Task.isCancelled else { return }
+        let made = await Task.detached { Renderer.preview(image, styling) }.value
         if !Task.isCancelled { shown = made }
     }
 
-    nonisolated private static func crop(_ image: UIImage, to format: Format, focus: CGPoint) -> UIImage {
+    nonisolated private static func crop(_ image: UIImage, to format: Format, _ f: Framing) -> UIImage {
         guard format != .original, let whole = image.cgImage else { return image }
-        let c = format.crop(width: Double(whole.width), height: Double(whole.height), focusX: focus.x, focusY: focus.y)
+        let c = format.crop(width: Double(whole.width), height: Double(whole.height), focusX: f.x, focusY: f.y, zoom: f.zoom)
         return whole.cropping(to: CGRect(x: c.x, y: c.y, width: c.width, height: c.height)).map { UIImage(cgImage: $0) } ?? image
     }
 }

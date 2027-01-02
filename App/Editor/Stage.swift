@@ -1,0 +1,160 @@
+import CuratorCore
+import SwiftUI
+
+/// One photo up close. The whole picture is loaded once and moved under its frame, so cropping follows the fingers.
+struct Stage: View {
+    @Environment(AppModel.self) private var model
+    let set: PhotoSet
+    let id: String
+    let state: EditorState
+    let edit: ((inout PhotoSet) -> Void) -> Void
+    @State private var image: UIImage?
+    @State private var styled: UIImage?
+    /// The crop while it's being moved. Saved when the fingers leave.
+    @State private var live: Framing?
+    @State private var start: Framing?
+    @State private var scale = 1.0
+    @State private var drag = CGSize.zero
+
+    private var isCropping: Bool { state.tool == .crop && set.format != .original }
+    private var framing: Framing { live ?? model.framing(for: id, in: set) }
+    private var styling: Styling { model.styling(for: id, in: set) }
+
+    var body: some View {
+        GeometryReader { space in
+            let picture = state.isComparing ? image : styled ?? image
+            let whole = image?.size ?? CGSize(width: 4, height: 5)
+            let aspect = set.format.aspect ?? Double(whole.width / whole.height)
+            let w = min(space.size.width, space.size.height * aspect), h = w / aspect
+            let c = set.format.crop(width: whole.width, height: whole.height, focusX: framing.x, focusY: framing.y, zoom: framing.zoom)
+            let size = w / max(c.width, 1)
+            let corner = CGPoint(x: (space.size.width - w) / 2, y: (space.size.height - h) / 2)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                if let picture {
+                    let full = Image(uiImage: picture).resizable().frame(width: whole.width * size, height: whole.height * size)
+                    // What's outside the frame stays faintly visible, so it's clear what there is to move to.
+                    if isCropping { full.offset(x: corner.x - c.x * size, y: corner.y - c.y * size).opacity(live == nil ? 0.14 : 0.35) }
+                    Color.clear.frame(width: w, height: h).overlay(alignment: .topLeading) { full.offset(x: -c.x * size, y: -c.y * size) }.clipped().offset(x: corner.x, y: corner.y)
+                } else {
+                    Photo(id: id, format: set.format, side: 300).frame(width: w, height: h).offset(x: corner.x, y: corner.y)
+                }
+                if isCropping { Thirds(isStrong: live != nil).frame(width: w, height: h).offset(x: corner.x, y: corner.y).allowsHitTesting(false) }
+            }
+            .frame(width: space.size.width, height: space.size.height)
+            .clipped()
+            .contentShape(.rect)
+            .gesture(move(CGSize(width: w, height: h), aspect: whole.width / whole.height))
+            .onLongPressGesture(minimumDuration: 60, maximumDistance: 8) {} onPressingChanged: { if state.tool == .style { state.isComparing = $0 } }
+        }
+        .task(id: id) {
+            live = nil; start = nil
+            styled = nil; image = nil
+            image = await Library.picture(id, side: 1300)
+            await restyle()
+        }
+        .task(id: styling) { await restyle() }
+        .accessibilityElement()
+        .accessibilityLabel("Photo \((set.photos.firstIndex(of: id) ?? 0) + 1) of \(set.photos.count)")
+        .accessibilityAddTraits(.isImage)
+        .accessibilityIdentifier("stage")
+        .accessibilityAdjustableAction { step($0 == .increment ? 1 : -1) }
+        .accessibilityActions {
+            if isCropping {
+                Button("Zoom in") { nudge(zoom: 1.25) }
+                Button("Zoom out") { nudge(zoom: 0.8) }
+                Button("Show more of the left") { nudge(dx: 0.15) }
+                Button("Show more of the right") { nudge(dx: -0.15) }
+                Button("Show more of the top") { nudge(dy: 0.15) }
+                Button("Show more of the bottom") { nudge(dy: -0.15) }
+            }
+        }
+    }
+
+    private func restyle() async {
+        guard let image else { return }
+        let styling = self.styling
+        guard !styling.isPlain else { styled = nil; return }
+        let made = await Task.detached(priority: .userInitiated) { Renderer.preview(image, styling) }.value
+        if !Task.isCancelled { styled = made }
+    }
+
+    private func move(_ size: CGSize, aspect: Double) -> some Gesture {
+        SimultaneousGesture(DragGesture(minimumDistance: 4), MagnifyGesture()).onChanged { both in
+            guard isCropping else { return }
+            if start == nil { start = framing }
+            drag = both.first?.translation ?? drag
+            scale = both.second.map { Double($0.magnification) } ?? scale
+            live = start?.moved(dx: drag.width / max(size.width, 1), dy: drag.height / max(size.height, 1), zoom: scale, in: set.format, aspect: aspect)
+        }.onEnded { both in
+            if isCropping {
+                if let live { keep(live) }
+            } else if let way = both.first?.translation.width, abs(way) > 36 {
+                step(way < 0 ? 1 : -1)
+            }
+            start = nil; live = nil; scale = 1; drag = .zero
+        }
+    }
+
+    private func keep(_ new: Framing) { edit { $0.frames = ($0.frames ?? [:]).merging([id: new]) { $1 } } }
+
+    private func nudge(dx: Double = 0, dy: Double = 0, zoom: Double = 1) {
+        guard let image else { return }
+        keep(framing.moved(dx: dx, dy: dy, zoom: zoom, in: set.format, aspect: image.size.width / image.size.height))
+    }
+
+    private func step(_ by: Int) {
+        guard let i = set.photos.firstIndex(of: id), set.photos.indices.contains(i + by) else { return }
+        state.selected = set.photos[i + by]
+    }
+}
+
+private struct Thirds: View {
+    let isStrong: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            for i in 1...2 {
+                let t = CGFloat(i) / 3
+                context.fill(Path(CGRect(x: size.width * t, y: 0, width: 1, height: size.height)), with: .color(.white.opacity(isStrong ? 0.6 : 0.25)))
+                context.fill(Path(CGRect(x: 0, y: size.height * t, width: size.width, height: 1)), with: .color(.white.opacity(isStrong ? 0.6 : 0.25)))
+            }
+        }
+        .overlay { Rectangle().strokeBorder(isStrong ? Kit.signal : Kit.bone.opacity(0.7), lineWidth: 1) }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The set in a row, to choose which photo is up close.
+struct Filmstrip: View {
+    @Environment(AppModel.self) private var model
+    let set: PhotoSet
+    let state: EditorState
+    let current: String?
+
+    var body: some View {
+        ScrollViewReader { page in
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(Array(set.photos.enumerated()), id: \.element) { i, id in
+                        Button { state.selected = id } label: {
+                            Photo(id: id, format: set.format == .original ? .portrait : set.format, side: 200, styling: model.styling(for: id, in: set), framing: set.frames?[id])
+                                .frame(width: 44, height: 55).clipped()
+                                .opacity(id == current ? 1 : 0.55)
+                                .overlay(alignment: .bottom) { if id == current { Rectangle().fill(Kit.signal).frame(height: 3) } }
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Photo \(i + 1)")
+                        .accessibilityAddTraits(id == current ? .isSelected : [])
+                        .id(id)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: 55)
+            .onChange(of: current, initial: true) { _, now in if let now { withAnimation { page.scrollTo(now, anchor: .center) } } }
+        }
+    }
+}

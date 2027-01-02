@@ -33,7 +33,7 @@ final class CuratorUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         app.buttons["findSet"].tap()
-        if !app.buttons["save"].waitForExistence(timeout: 60) {
+        if !app.buttons["export"].waitForExistence(timeout: 60) {
             shot("failed-\(kind)", after: 0)
             XCTFail("No set was made for \(kind). On screen: " + app.staticTexts.allElementsBoundByIndex.suffix(12).map(\.label).joined(separator: " | "))
         }
@@ -59,22 +59,49 @@ final class CuratorUITests: XCTestCase {
         app.buttons["Cancel"].tap()
         makeSet("Color")
         shot("3-set", after: 5)
-        app.buttons["swap"].tap()
-        let other = app.buttons["alternative"].firstMatch
-        if other.waitForExistence(timeout: 20) {
-            shot("4-swap", after: 3)
-            other.tap()
-        } else {
-            shot("4-swap-none")
-            app.buttons["Cancel"].tap()
+        // Move the first photo to the end by dragging it.
+        let tiles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-'"))
+        need(tiles.firstMatch, "the board")
+        let count = tiles.count
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo 1 of'")).firstMatch, last = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Photo \(count) of")).firstMatch
+        let moved = first.identifier, end = last.frame
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.01, thenDragTo: last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: 400, thenHoldForDuration: 0.3)
+        shot("4-board-moved", after: 1)
+        let now = app.descendants(matching: .any)[moved].frame
+        XCTAssertEqual(now.midX, end.midX, accuracy: 4, "The photo isn't where it was dropped")
+        XCTAssertEqual(now.midY, end.midY, accuracy: 4, "The photo isn't where it was dropped")
+        XCTAssertTrue(app.descendants(matching: .any)[moved].label.hasPrefix("Photo \(count) of"), "The order didn't change")
+        app.buttons["undo"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(app.descendants(matching: .any)[moved].label.hasPrefix("Photo 1 of"), "Undo didn't put it back")
+        // Another photo that fits, by dragging it in.
+        let spare = app.descendants(matching: .any).matching(identifier: "spare").firstMatch
+        if spare.waitForExistence(timeout: 20) {
+            shot("4-spares", after: 2)
+            spare.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.01, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: 400, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertEqual(tiles.count, count + 1, "The photo wasn't added")
         }
-        app.swipeUp()
-        shot("5-set-details", after: 6)
-        let slider = app.sliders["matchEdit"]
-        if slider.exists, slider.isHittable { slider.adjust(toNormalizedSliderPosition: 1) }
-        app.swipeUp()
-        shot("6-songs", after: 4)
-        app.buttons["save"].tap()
+        app.buttons["tool-crop"].tap()
+        let stage = app.descendants(matching: .any)["stage"]
+        need(stage, "the photo to crop")
+        Thread.sleep(forTimeInterval: 2)
+        stage.pinch(withScale: 1.8, velocity: 1)
+        stage.swipeLeft()
+        shot("5-crop")
+        app.buttons["tool-style"].tap()
+        app.buttons["look-Film"].tap()
+        shot("5-style", after: 4)
+        let ruler = app.descendants(matching: .any)["ruler-Match"]
+        need(ruler, "the ruler")
+        ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.7)))
+        XCTAssertEqual(ruler.value as? String, "100", "The ruler didn't move")
+        app.buttons["Show one photo"].tap()
+        shot("5-style-one", after: 3)
+        app.buttons["tool-sound"].tap()
+        shot("6-songs", after: 5)
+        app.buttons["export"].firstMatch.tap()
+        app.buttons["Save to Photos"].firstMatch.tap()
         XCTAssertTrue(app.alerts["Saved to your Curator album"].waitForExistence(timeout: 120))
         app.alerts.buttons["Not yet"].tap()
         back()
@@ -106,7 +133,7 @@ final class CuratorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["findSet"].waitForExistence(timeout: 10))
         need(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Studio, 10' OR value CONTAINS 'Studio, 10'")).firstMatch, "where the photos come from")
         app.buttons["findSet"].tap()
-        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from the album")
+        XCTAssertTrue(app.buttons["export"].waitForExistence(timeout: 60), "No set was made from the album")
         shot("12-album-set", after: 3)
     }
 
@@ -129,7 +156,7 @@ final class CuratorUITests: XCTestCase {
         need(app.staticTexts["Looking for: black and white"], "what was understood")
         shot("13-words")
         app.buttons["findSet"].tap()
-        XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from words")
+        XCTAssertTrue(app.buttons["export"].waitForExistence(timeout: 60), "No set was made from words")
         shot("14-words-set", after: 3)
         back()
         // Nothing about these photos says waterfall except the picture itself. The simulator comes with a few.
@@ -138,7 +165,7 @@ final class CuratorUITests: XCTestCase {
         field.tap()
         field.typeText("waterfall\n")
         app.buttons["findSet"].tap()
-        need(app.buttons["save"], "a set of waterfalls", timeout: 60)
+        need(app.buttons["export"], "a set of waterfalls", timeout: 60)
         shot("15-waterfalls", after: 3)
     }
 

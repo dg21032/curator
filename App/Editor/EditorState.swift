@@ -13,6 +13,8 @@ final class EditorState {
     }
 
     var tool = Tool.arrange
+    /// While styling: the whole set, or one photo up close.
+    var showsAll = true
     var selected: String?
     var isComparing = false
     var adjustment = Adjustment.match
@@ -25,6 +27,12 @@ final class EditorState {
 
     private(set) var undos: [PhotoSet] = []
     private(set) var redos: [PhotoSet] = []
+
+    init() {
+        #if DEBUG
+        if let name = UserDefaults.standard.string(forKey: "mode"), let tool = Tool(rawValue: name) { self.tool = tool }
+        #endif
+    }
 
     // MARK: Dragging
 
@@ -71,12 +79,14 @@ final class EditorState {
 
     func findSpares(_ set: PhotoSet, _ model: AppModel) async {
         isLooking = true
-        let found = await model.alternatives(for: "", in: set).map(\.id)
-        if !Task.isCancelled {
-            spares = found
-            page = 0
-            isLooking = false
-        }
+        try? await Task.sleep(for: .seconds(0.25)) // several changes in a row only need one search
+        guard !Task.isCancelled else { return }
+        let found = await model.alternatives(for: "", in: set, limit: 30).map(\.id)
+        guard !Task.isCancelled else { return }
+        // The ones already on screen stay where they are.
+        let known = Set(spares), still = Set(found)
+        spares = spares.filter(still.contains) + found.filter { !known.contains($0) }
+        isLooking = false
     }
 
     enum Adjustment: String, CaseIterable, Identifiable {

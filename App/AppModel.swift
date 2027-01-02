@@ -16,6 +16,15 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     var posted: Date?
     /// What was typed when it was made.
     var wish: String?
+    /// Nil in sets from before there was more than `matchEdit`.
+    var look: Look?
+    /// Crops that were moved by hand.
+    var frames: [String: Framing]?
+
+    var style: Look {
+        get { look ?? Look(match: matchEdit) }
+        set { look = newValue }
+    }
 }
 
 /// What's kept between launches, apart from the measurements.
@@ -212,6 +221,13 @@ final class AppModel {
         save()
     }
 
+    /// Puts a set back the way it was.
+    func restore(_ set: PhotoSet) {
+        guard let i = saved.sets.firstIndex(where: { $0.id == set.id }) else { return }
+        saved.sets[i] = set
+        save()
+    }
+
     func delete(_ id: UUID) {
         path.removeAll { $0 == id }
         saved.sets.removeAll { $0.id == id }
@@ -220,7 +236,7 @@ final class AppModel {
 
     func photos(_ set: PhotoSet) -> [PhotoTraits] { set.photos.compactMap { traits[$0] } }
 
-    func alternatives(for photo: String, in set: PhotoSet) async -> [PhotoTraits] {
+    func alternatives(for photo: String, in set: PhotoSet, limit: Int = 12) async -> [PhotoTraits] {
         var builder = self.builder
         let excluded = self.excluded
         if let text = set.wish {
@@ -229,14 +245,20 @@ final class AppModel {
             builder = SetBuilder(photos: fitting + set.photos.filter { !here.contains($0) }.compactMap { traits[$0] })
         }
         let found = builder
-        return await Task.detached(priority: .userInitiated) { found.alternatives(for: photo, in: set.photos, lens: set.lens, excluded: excluded) }.value
+        return await Task.detached(priority: .userInitiated) { found.alternatives(for: photo, in: set.photos, lens: set.lens, excluded: excluded, limit: limit) }.value
     }
 
     func neverSuggest(_ photo: String) { saved.never.insert(photo); save() }
 
-    func shift(for photo: String, in set: PhotoSet) -> GradeShift? {
-        guard set.matchEdit > 0, let own = traits[photo] else { return nil }
-        return GradeShift(from: own.grade, toward: photos(set).map(\.grade), strength: set.matchEdit)
+    func styling(for photo: String, in set: PhotoSet, includingMatch: Bool = true) -> Styling {
+        let look = set.style
+        let shift = includingMatch && look.match > 0 ? traits[photo].map { GradeShift(from: $0.grade, toward: photos(set).map(\.grade), strength: look.match) } : nil
+        return Styling(shift: shift, look: look)
+    }
+
+    /// Where a photo is cropped: where it was put, or around its subject.
+    func framing(for photo: String, in set: PhotoSet) -> Framing {
+        set.frames?[photo] ?? Framing(x: Double(traits[photo]?.focusX ?? 0.5), y: Double(traits[photo]?.focusY ?? 0.5))
     }
 
     // MARK: Export
@@ -248,9 +270,8 @@ final class AppModel {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var files: [URL] = []
         for (i, id) in set.photos.enumerated() {
-            let t = traits[id]
-            let focus = CGPoint(x: CGFloat(t?.focusX ?? 0.5), y: CGFloat(t?.focusY ?? 0.5))
-            if let file = await Renderer.export(id, number: i + 1, format: set.format, focus: focus, shift: pro.isPro ? shift(for: id, in: set) : nil, in: folder) { files.append(file) }
+            let styling = styling(for: id, in: set, includingMatch: pro.isPro)
+            if let file = await Renderer.export(id, number: i + 1, format: set.format, framing: framing(for: id, in: set), styling: styling, in: folder) { files.append(file) }
             progress(i + 1)
         }
         return files

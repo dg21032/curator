@@ -4,11 +4,15 @@ import SwiftUI
 /// Every photo in the set at once. Touch one and move it: nothing to hold first, and the rest make room as it goes. It all
 /// fits without scrolling, so a drag is never mistaken for a scroll.
 struct BoardView: View {
+    @Environment(AppModel.self) private var model
     let set: PhotoSet
     let state: EditorState
     let edit: ((inout PhotoSet) -> Void) -> Void
     /// Where the board is, so the spares can tell where a photo is dropped.
     @Binding var frame: CGRect
+    /// Only for looking, while styling.
+    var isFixed = false
+    @GestureState private var isTouching = false
     private let gap: CGFloat = 6
 
     var body: some View {
@@ -28,7 +32,7 @@ struct BoardView: View {
                         .frame(width: wide, height: tall)
                         .opacity(isHeld ? 0.001 : 1) // the one under the finger is drawn above everything
                         .offset(x: left + CGFloat((slot ?? 0) % fit.columns) * (wide + gap), y: top + CGFloat((slot ?? 0) / fit.columns) * (tall + gap))
-                        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("editor")).onChanged { drag in
+                        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("editor")).updating($isTouching) { _, on, _ in on = true }.onChanged { drag in
                             if state.drag == nil {
                                 let origin = CGPoint(x: frame.minX + left + CGFloat((slot ?? 0) % fit.columns) * (wide + gap) + wide / 2, y: frame.minY + top + CGFloat((slot ?? 0) / fit.columns) * (tall + gap) + tall / 2)
                                 state.drag = .init(id: id, isSpare: false, location: drag.location, grip: CGSize(width: origin.x - drag.startLocation.x, height: origin.y - drag.startLocation.y), size: CGSize(width: wide, height: tall), slot: slot)
@@ -38,8 +42,8 @@ struct BoardView: View {
                             state.drag?.location = drag.location
                             let now = target(drag.location, left: left, top: top, fit: fit)
                             if now != state.drag?.slot { withAnimation(.snappy(duration: 0.22)) { state.drag?.slot = now } }
-                        }.onEnded { _ in drop() })
-                        .onTapGesture { state.selected = state.selected == id ? nil : id }
+                        }.onEnded { _ in drop() }, including: isFixed ? .none : .all)
+                        .onTapGesture { state.selected = state.selected == id && !isFixed ? nil : id }
                         .accessibilityAction(named: "Move earlier") { move(id, by: -1) }
                         .accessibilityAction(named: "Move later") { move(id, by: 1) }
                         .accessibilityAction(named: "Take out") { takeOut(id) }
@@ -51,12 +55,14 @@ struct BoardView: View {
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("editor")) } action: { frame = $0 }
         }
+        // A call or a fold can take the finger's place without the drag ever ending.
+        .onChange(of: isTouching) { _, on in if !on { Task { @MainActor in try? await Task.sleep(for: .seconds(0.1)); if !isTouching, state.drag?.isSpare == false { state.drag = nil } } } }
         .sensoryFeedback(.selection, trigger: state.drag?.slot)
         .sensoryFeedback(.impact(weight: .light), trigger: state.drag == nil)
     }
 
     private func tile(_ id: String, number: Int) -> some View {
-        Photo(id: id, format: set.format, side: 420, styling: nil, framing: set.frames?[id], set: set)
+        Photo(id: id, format: set.format, side: 420, styling: state.isComparing ? nil : model.styling(for: id, in: set), framing: set.frames?[id])
             .overlay(alignment: .topLeading) {
                 Text(String(format: "%02d", number)).readout(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.7))
             }
@@ -97,6 +103,7 @@ struct BoardView: View {
 /// The next best photos. Drag one onto the board to add it, or tap it to trade places with the selected photo. Photos dropped
 /// here leave the set.
 struct SparesView: View {
+    @GestureState private var isTouching = false
     let set: PhotoSet
     let state: EditorState
     let edit: ((inout PhotoSet) -> Void) -> Void
@@ -137,7 +144,7 @@ struct SparesView: View {
                         .clipped()
                         .opacity(state.drag?.id == id ? 0.25 : 1)
                         .contentShape(.rect)
-                        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("editor")).onChanged { drag in
+                        .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("editor")).updating($isTouching) { _, on, _ in on = true }.onChanged { drag in
                             guard set.photos.count < 20 else { return }
                             if state.drag == nil { state.drag = .init(id: id, isSpare: true, location: drag.location, grip: .zero, size: CGSize(width: 84, height: 105), slot: nil) }
                             guard state.drag?.id == id else { return }
@@ -153,6 +160,7 @@ struct SparesView: View {
             }
             .frame(minHeight: 60, alignment: .top)
         }
+        .onChange(of: isTouching) { _, on in if !on { Task { @MainActor in try? await Task.sleep(for: .seconds(0.1)); if !isTouching, state.drag?.isSpare == true { state.drag = nil } } } }
         .overlay { if isLeaving { Rectangle().strokeBorder(Kit.alert.opacity(canLeave ? 1 : 0.4), lineWidth: 1).padding(-8) } }
     }
 
@@ -189,11 +197,12 @@ struct SparesView: View {
 
 /// The photo under the finger.
 struct Held: View {
+    @Environment(AppModel.self) private var model
     let drag: EditorState.Drag
     let set: PhotoSet
 
     var body: some View {
-        Photo(id: drag.id, format: set.format, side: 420, framing: set.frames?[drag.id], set: set)
+        Photo(id: drag.id, format: set.format, side: 420, styling: model.styling(for: drag.id, in: set), framing: set.frames?[drag.id])
             .frame(width: drag.size.width, height: drag.size.height)
             .overlay { Rectangle().strokeBorder(drag.slot == nil && !drag.isSpare ? Kit.alert : Kit.signal, lineWidth: 2) }
             .scaleEffect(1.07)
