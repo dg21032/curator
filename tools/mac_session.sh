@@ -103,11 +103,11 @@ while :; do
   xcodegen -q
   if xcodebuild build-for-testing $project -destination 'generic/platform=iOS Simulator' $fast > build.log 2>&1; then
     note "BUILD OK"; grep "warning:" build.log | grep -v appintents | sort -u | head -20 >> "$out/result.txt"; publish "Built ${sha::7}"
+    # Only when asked, because it's only for choosing words and limits.
+    echo "$message" | grep -qF "[words]" && swiftc -O tools/words_check.swift -o "$RUNNER_TEMP/words" 2>> "$out/words.txt" && limit 200 "$RUNNER_TEMP/words" >> "$out/words.txt" 2>&1
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
       vision
-      # Only when asked, because it's only for choosing a limit.
-      echo "$message" | grep -qF "[words]" && swiftc -O tools/words_check.swift -o "$RUNNER_TEMP/words" 2>> "$out/words.txt" && limit 200 "$RUNNER_TEMP/words" >> "$out/words.txt" 2>&1
       taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testTheFreePlanStopsAtThree && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       [ -n "$passed" ] && { duo "$out/shots/duo" || passed=""; }
