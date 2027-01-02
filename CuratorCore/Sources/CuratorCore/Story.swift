@@ -12,15 +12,15 @@ enum Story {
         return found.reversed()
     }
 
-    /// A chapter somebody would want to tell: more photos than needed, over more than an afternoon, and not told before.
-    static func best(_ photos: [PhotoTraits], count: Int, earlier: [Set<String>], roll: UInt64) -> [PhotoTraits]? {
+    /// Chapters somebody would want to tell: more photos than needed, over more than an afternoon. Ones not told before come
+    /// first, newest first. When all have been told, where it starts changes with `roll`.
+    static func best(_ photos: [PhotoTraits], count: Int, earlier: [Set<String>], roll: UInt64) -> [[PhotoTraits]] {
         let used = earlier.reduce(into: Set<String>()) { $0.formUnion($1) }
         let all = chapters(photos).filter { $0.count >= max(SetBuilder.smallest, count) && $0.last!.date!.timeIntervalSince($0[0].date!) > 20 * 3600 }
         let fresh = all.filter { chapter in chapter.count(where: { used.contains($0.id) }) < SetBuilder.smallest }
-        let choices = (fresh.isEmpty ? all : fresh).prefix(5)
-        // The newest, or one of the next few when asked again.
-        guard !choices.isEmpty else { return nil }
-        return fresh.isEmpty ? choices[Int(roll % UInt64(choices.count))] : choices[0]
+        if !fresh.isEmpty { return Array(fresh.prefix(6)) }
+        let first = Array(all.prefix(6)), at = first.isEmpty ? 0 : Int(roll % UInt64(first.count))
+        return Array(first[at...] + first[..<at])
     }
 
     /// One photo at a time: good, unlike the others, and from a part of the time that has none yet.

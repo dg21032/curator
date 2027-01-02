@@ -701,6 +701,21 @@ final class CoreTests: XCTestCase {
         for one in Feeling.allCases { XCTAssertFalse(one.scenes.isEmpty); XCTAssertFalse(one.look.isPlain, one.rawValue) }
     }
 
+    func testSeveralSetsToChooseFrom() {
+        var all = library()
+        for g in 0..<4 { for i in 0..<12 { all.append(photo("more\(g)-\(i)", pixels(0.25 + Float(g) * 0.2, 0.9 - Float(g) * 0.2, 0.4), day: 400 + Double(g * 30 + i) * 1.3, content: subject(8000 + g * 40 + i), quality: Float(i) / 20)) } }
+        let builder = SetBuilder(photos: all), requests = [Lens.blend, .color, .story].map { SetRequest(lens: $0, count: 6, roll: 5) }
+        let first = builder.several(requests, count: 4)
+        XCTAssertGreaterThanOrEqual(first.count, 3)
+        let ids = first.map { Set($0.set.ids) }
+        for i in ids.indices { for j in ids.indices where i < j { XCTAssertLessThanOrEqual(ids[i].intersection(ids[j]).count, 2, "Two choices are the same photos") } }
+        // Asking for others never shows the same again.
+        let next = builder.several(requests, count: 4, shown: ids)
+        XCTAssertFalse(next.isEmpty)
+        for one in next { for old in ids { XCTAssertLessThanOrEqual(old.intersection(one.set.ids).count * 2, one.set.ids.count) } }
+        XCTAssertTrue(SetBuilder(photos: []).several(requests, count: 4).isEmpty)
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

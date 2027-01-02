@@ -69,8 +69,9 @@ struct Stage: View {
         .onChange(of: state.isZoomed) { _, on in if !on { zoom = 1; base = 1; pan = .zero; held = .zero } }
         .task(id: id) {
             live = nil; start = nil; image = nil
-            let found = await Library.picture(id, side: 1800)
-            if !Task.isCancelled { image = found }
+            guard let asset = Library.asset(id) else { return }
+            if let small = await Library.quick(asset, side: 360), !Task.isCancelled { image = small }
+            if let found = await Library.picture(asset, side: 1800), !Task.isCancelled { image = found }
         }
         .onChange(of: styling) { _, new in styler.show(image, new) }
         .onChange(of: image) { _, new in styler.show(new, styling) }

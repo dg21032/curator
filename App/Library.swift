@@ -56,10 +56,22 @@ enum Library {
         return await request(asset, side: side, mode: .fastFormat, network: false).flatMap(bitmap)
     }
 
+    /// Whatever the phone has of a photo, right away. It may be small, and it's never downloaded.
+    static func quick(_ asset: PHAsset, side: CGFloat) async -> UIImage? {
+        await request(asset, side: min(side, 360), mode: .fastFormat, network: false, canStop: true)
+    }
+
+    static func picture(_ asset: PHAsset, side: CGFloat) async -> UIImage? {
+        await request(asset, side: side, mode: .highQualityFormat, network: true, canStop: true)
+    }
+
     static func picture(_ id: String, side: CGFloat) async -> UIImage? {
         guard let asset = asset(id) else { return nil }
         return await request(asset, side: side, mode: .highQualityFormat, network: true, canStop: true)
     }
+
+    /// The scan asks for thousands of thumbnails, and pages shouldn't have to wait behind them.
+    private static let scan = PHCachingImageManager()
 
     private static func request(_ asset: PHAsset, side: CGFloat, mode: PHImageRequestOptionsDeliveryMode, network: Bool, canStop: Bool = false) async -> UIImage? {
         let options = PHImageRequestOptions()
@@ -67,11 +79,12 @@ enum Library {
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = network
         // These two modes answer once, unless the request is stopped first.
-        let ticket = Ticket()
+        let manager = canStop ? PHImageManager.default() : scan
+        let ticket = Ticket(manager)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { done in
             guard ticket.begin(done) else { return }
-            let number = PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, info in
+            let number = manager.requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, info in
                 #if DEBUG
                 if image == nil { Analyzer.log.notice("FAILED thumbnail \(Int(side), privacy: .public): \(String(describing: info), privacy: .public)") }
                 #endif
@@ -88,6 +101,8 @@ enum Library {
         private var waiting: CheckedContinuation<UIImage?, Never>?
         private var request: PHImageRequestID?
         private var isStopped = false
+        private let manager: PHImageManager
+        init(_ manager: PHImageManager) { self.manager = manager }
 
         func begin(_ done: CheckedContinuation<UIImage?, Never>) -> Bool {
             lock.lock(); defer { lock.unlock() }
@@ -97,7 +112,7 @@ enum Library {
         }
         func number(_ id: PHImageRequestID) {
             lock.lock(); request = id; let late = isStopped; lock.unlock()
-            if late { PHImageManager.default().cancelImageRequest(id) }
+            if late { manager.cancelImageRequest(id) }
         }
         func finish(_ image: UIImage?) {
             lock.lock(); let done = waiting; waiting = nil; lock.unlock()
@@ -105,7 +120,7 @@ enum Library {
         }
         func stop() {
             lock.lock(); isStopped = true; let id = request; lock.unlock()
-            if let id { PHImageManager.default().cancelImageRequest(id) }
+            if let id { manager.cancelImageRequest(id) }
             finish(nil)
         }
     }

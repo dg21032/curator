@@ -83,14 +83,27 @@ struct Photo: View {
         if let ready = Self.cache.object(forKey: key) {
             image = ready
         } else {
-            guard let found = await Library.picture(id, side: side), !Task.isCancelled else {
+            guard let asset = Library.asset(id) else { isMissing = image == nil; return }
+            let format = self.format
+            // What the phone has comes first, because the sharp one may have to come from iCloud.
+            if image == nil, let small = await Library.quick(asset, side: side), !Task.isCancelled {
+                let cropped = await Task.detached { Self.crop(small, to: format, place) }.value
+                if image == nil, !Task.isCancelled { withAnimation(still ? nil : .easeOut(duration: 0.15)) { image = cropped } }
+            }
+            var found: UIImage?
+            for wait in [0.0, 2, 8] { // a busy connection often works the second time
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                if Task.isCancelled { return }
+                found = await Library.picture(asset, side: side)
+                if found != nil { break }
+            }
+            guard let found, !Task.isCancelled else {
                 if !Task.isCancelled { isMissing = image == nil }
                 return
             }
-            let format = self.format
             let cropped = await Task.detached { Self.crop(found, to: format, place) }.value
             Self.cache.setObject(cropped, forKey: key, cost: Int(cropped.size.width * cropped.scale * cropped.size.height * cropped.scale) * 4)
-            withAnimation(still || image != nil ? nil : .easeOut(duration: 0.18)) { image = cropped }
+            image = cropped
         }
         isMissing = false
     }

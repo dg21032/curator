@@ -33,6 +33,8 @@ public struct SetRequest: Sendable {
     public var wished: [String: Float]
     /// How well each photo suits the feeling somebody wants all their posts to have, 0 to 1. It leans, and never rules out.
     public var vibe: [String: Float] = [:]
+    /// Only the better half of a library, for sets nobody asked for.
+    public var isPicky = false
     public var isLoose = false
     /// Something has to be in the picture, so the looks may vary more.
     public var hasSubject = false
@@ -107,8 +109,55 @@ public struct SetBuilder: Sendable {
 
     /// The best new set for a request, in the order to post it. Nil when the library doesn't have one.
     public func build(_ request: SetRequest) -> BuiltSet? {
+        let all = candidates(request)
+        func overlap(_ set: Candidate) -> Float { Self.overlap(set.ids, request.earlier) }
+        if let best = all.first(where: { overlap($0) < 0.8 }) { return finish(best, request.lens) }
+        // Nearly the same as before beats nothing at all.
+        guard let again = all.first else { return nil }
+        var set = finish(again, request.lens)
+        set.isRepeat = true
+        return set
+    }
+
+    /// A few sets to choose from, best first, that share hardly any photos with each other or with what was shown before.
+    public func several(_ requests: [SetRequest], count: Int, shown: [Set<String>] = []) -> [(set: BuiltSet, lens: Lens)] {
+        var all = requests.flatMap { request in candidates(request).map { (set: $0, lens: request.lens, earlier: request.earlier) } }
+        var chosen: [(set: BuiltSet, lens: Lens)] = [], taken: [Set<String>] = []
+        while chosen.count < count {
+            var best: (i: Int, score: Float)?
+            for (i, one) in all.enumerated() {
+                if Self.overlap(one.set.ids, taken) > 0.3 || Self.overlap(one.set.ids, shown) > 0.5 || Self.overlap(one.set.ids, one.earlier) > 0.6 { continue }
+                // Another kind of set says more than a second one of the same.
+                let score = one.set.score - 0.12 * Float(chosen.count { $0.lens == one.lens })
+                if score > best?.score ?? -.infinity { best = (i, score) }
+            }
+            guard let best else { break }
+            let pick = all.remove(at: best.i)
+            chosen.append((finish(pick.set, pick.lens), pick.lens))
+            taken.append(pick.set.ids)
+        }
+        return chosen
+    }
+
+    private struct Candidate {
+        var photos: [PhotoTraits]
+        var score: Float
+        var ids: Set<String>
+        init(_ photos: [PhotoTraits], _ score: Float) { self.photos = photos; self.score = score; ids = Set(photos.map(\.id)) }
+    }
+
+    private static func overlap(_ ids: Set<String>, _ others: [Set<String>]) -> Float { others.map { Float($0.intersection(ids).count) / Float(max(ids.count, 1)) }.max() ?? 0 }
+
+    private func finish(_ set: Candidate, _ lens: Lens) -> BuiltSet { lens == .story ? BuiltSet(ids: set.photos.map(\.id), match: match(set.photos)) : finish(set.photos) }
+
+    /// Every set worth showing for a request, best first.
+    private func candidates(_ request: SetRequest) -> [Candidate] {
         // With words to go by, the weakest photos stay in: one blurry dog is better than none.
         var pool = usable(excluding: request.excluded, keepsWeak: !request.wished.isEmpty)
+        if request.isPicky, pool.count > 200 {
+            let ranked = pool.map(\.quality).sorted(), floor = ranked[pool.count / 2]
+            pool.removeAll { $0.quality < floor }
+        }
         // Without the models there's no telling what a photo shows.
         if request.lens == .subject { pool.removeAll { $0.content == nil && $0.labels.isEmpty } }
         if !request.wished.isEmpty {
@@ -116,49 +165,41 @@ public struct SetBuilder: Sendable {
         }
         // Photos chosen by hand are always allowed.
         let start = request.seeds.compactMap { self[$0] }
-        guard start.count == request.seeds.count else { return nil }
+        guard start.count == request.seeds.count else { return [] }
         pool.removeAll { p in start.contains { $0.id == p.id || isRepeat($0, p) } }
         if request.lens == .story {
-            var chapter = pool
-            if let date = start.compactMap(\.date).first { chapter = Story.chapters(pool + start).first { $0.contains { $0.date == date } } ?? pool }
-            else if request.isWhole { chapter = pool }
-            else if let best = Story.best(pool, count: request.count, earlier: request.earlier, roll: request.roll) { chapter = best }
-            else { return nil }
-            return Story.pick(chapter, count: request.count, seeds: start, wished: request.wished, vibe: request.vibe, isRepeat: isRepeat).map { BuiltSet(ids: $0.map(\.id), match: match($0)) }
+            var chapters = [pool]
+            if let date = start.compactMap(\.date).first { chapters = [Story.chapters(pool + start).first { $0.contains { $0.date == date } } ?? pool] }
+            else if !request.isWhole { chapters = Story.best(pool, count: request.count, earlier: request.earlier, roll: request.roll) }
+            return chapters.enumerated().compactMap { i, chapter in
+                guard let set = Story.pick(chapter, count: request.count, seeds: start, wished: request.wished, vibe: request.vibe, isRepeat: isRepeat) else { return nil }
+                // The newest first, unless a later one is clearly better.
+                return Candidate(set, 0.75 + worth(set, request) - 0.04 * Float(i))
+            }.sorted { $0.score > $1.score }
         }
-        if !start.isEmpty { return grow(from: start, pool: pool, request: request).map { finish($0) } }
-        guard pool.count >= Self.smallest else { return nil }
-        var best: (ids: [PhotoTraits], score: Float)?
-        var again: (ids: [PhotoTraits], score: Float)?
+        if !start.isEmpty { return grow(from: start, pool: pool, request: request).map { [Candidate($0, 1)] } ?? [] }
+        guard pool.count >= Self.smallest else { return [] }
         let starts = seeds(pool, request: request), all = pool, grown = Grown(starts.count)
         DispatchQueue.concurrentPerform(iterations: starts.count) { i in
             grown.set(i, grow(from: [starts[i]], pool: all, request: request))
         }
-        for set in grown.all {
-            guard let set else { continue }
-            let ids = Set(set.map(\.id))
-            let overlap = request.earlier.map { Float($0.intersection(ids).count) / Float(ids.count) }.max() ?? 0
+        return grown.all.compactMap { $0 }.map { set in
             let size = Float(set.count)
-            let quality = set.reduce(Float(0)) { $0 + $1.quality } / size
-            var score: Float = coherence(set, lens: request.lens) + 0.25 * quality
-            score -= overlap * 1.5
+            var score: Float = coherence(set, lens: request.lens) + worth(set, request)
+            score -= Self.overlap(Set(set.map(\.id)), request.earlier) * 1.5
             score -= (1 - size / Float(request.count)) * 0.25 // a smaller set that matches beats a full one that doesn't
-            if !request.feed.isEmpty {
-                let fits = set.reduce(Float(0)) { total, p in total + fit(p, feed: request.feed) } / size
-                score += 0.8 * fits
-            }
-            if !request.vibe.isEmpty { score += 0.7 * set.reduce(Float(0)) { $0 + (request.vibe[$1.id] ?? 0.5) } / size }
-            if !request.wished.isEmpty { score += 1.5 * set.reduce(Float(0)) { $0 + (request.wished[$1.id] ?? 0) } / size }
-            if overlap < 0.8 {
-                if score > (best?.score ?? -.infinity) { best = (set, score) }
-            } else if score > (again?.score ?? -.infinity) { again = (set, score) }
-        }
-        if let best { return finish(best.ids) }
-        // Nearly the same as before beats nothing at all.
-        guard let again else { return nil }
-        var set = finish(again.ids)
-        set.isRepeat = true
-        return set
+            return Candidate(set, score)
+        }.sorted { $0.score > $1.score }
+    }
+
+    /// What makes a set good besides matching: good photos, and whatever somebody asked for.
+    private func worth(_ set: [PhotoTraits], _ request: SetRequest) -> Float {
+        let size = Float(max(set.count, 1))
+        var score: Float = 0.25 * set.reduce(Float(0)) { $0 + $1.quality } / size
+        if !request.feed.isEmpty { score += 0.8 * set.reduce(Float(0)) { $0 + fit($1, feed: request.feed) } / size }
+        if !request.vibe.isEmpty { score += 0.7 * set.reduce(Float(0)) { $0 + (request.vibe[$1.id] ?? 0.5) } / size }
+        if !request.wished.isEmpty { score += 1.5 * set.reduce(Float(0)) { $0 + (request.wished[$1.id] ?? 0) } / size }
+        return score
     }
 
     /// Photos that could take the place of one in a set, best first.
