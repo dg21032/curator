@@ -13,6 +13,7 @@ January 1, 2027
 - **Captions.** Caption ideas are written by the language model built into iOS, on your iPhone.
 - **Purchases.** Apple handles subscriptions. Curator only learns from iOS whether you have Pro.
 - **Reminders.** If you turn on a reminder to post, your iPhone makes it. It shows the name of the next set.
+- **Your vibe.** The feelings and words you choose stay in the app.
 - **Exports.** Finished copies don't contain the place, camera or date of the original.
 - **Free sets.** The number of sets saved this week is kept in your iPhone's Keychain, so it's still there if you delete the app and install it again.
 

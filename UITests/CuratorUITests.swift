@@ -152,7 +152,7 @@ final class CuratorUITests: XCTestCase {
         tab("Feed")
         shot("8-feed", after: 4)
         // Choosing posts needs Apple's picker, so the plan is checked with a feed that's already there.
-        tab("Settings")
+        tab("Profile")
         shot("9-settings")
     }
 
@@ -243,6 +243,36 @@ final class CuratorUITests: XCTestCase {
         best.tap()
         shot("17-plan-arranged")
         XCTAssertTrue(app.buttons["Undo"].exists || app.staticTexts["Already in the best order."].exists)
+    }
+
+    /// A vibe is chosen once, shows photos that fit it, and can be changed in Profile.
+    func testSettingAVibe() {
+        start("pro")
+        app.buttons["vibeCard"].tap()
+        need(app.buttons["feeling-moody"], "the feelings")
+        shot("18-vibe")
+        app.buttons["feeling-moody"].tap()
+        app.buttons["feeling-nostalgic"].tap()
+        app.swipeUp()
+        need(app.staticTexts["Closest in your library"], "photos that fit", timeout: 30)
+        shot("18-vibe-photos", after: 3)
+        app.buttons["setVibe"].tap()
+        need(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Moody, Nostalgic'")).firstMatch, "the vibe on the Sets page")
+        app.buttons["makeSet"].tap()
+        need(app.switches["fitVibe"].firstMatch, "the switch for one set")
+        shot("18-vibe-new-set")
+        app.buttons["findSet"].tap()
+        need(app.buttons["export"], "a set that fits", timeout: 60)
+        shot("18-vibe-set", after: 3)
+        back()
+        tab("Profile")
+        need(app.buttons["vibe"], "the vibe in Profile")
+        shot("18-vibe-profile")
+        app.buttons["vibe"].tap()
+        need(app.buttons["feeling-moody"], "changing it")
+        XCTAssertTrue(app.buttons["feeling-moody"].isSelected)
+        app.buttons["feeling-moody"].tap(); app.buttons["feeling-nostalgic"].tap()
+        app.buttons["setVibe"].tap() // none, so the other tests start the same way
     }
 
     /// Sets are waiting without anyone asking, and opening one keeps it.

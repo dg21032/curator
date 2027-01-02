@@ -74,6 +74,8 @@ struct StylePanel: View {
     /// All the rulers at once when there's room.
     let showsAll: Bool
 
+    /// The profile's vibe comes first, as adjustments that push photos that way.
+    private var starts: [(name: String, look: Look)] { (model.vibe?.look).map { [("My vibe", $0)] + Look.starts } ?? Look.starts }
     private var leader: String { String(format: "%02d", (set.leader.flatMap { set.photos.firstIndex(of: $0) } ?? 0) + 1) }
     private var look: Look { state.look(set) }
     private var scope: [String]? { state.scope(set) }
@@ -122,7 +124,7 @@ struct StylePanel: View {
             who
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
-                    ForEach(Look.starts, id: \.name) { start in
+                    ForEach(starts, id: \.name) { start in
                         let isOn = isLike(start.look)
                         Button { state.isComparing = false; state.live = nil; edit { set in var new = start.look; new.match = state.look(set).match; state.apply(new, to: &set) } } label: {
                             Text(start.name).marking(isOn ? .black : Kit.bone).padding(.horizontal, 12).frame(minHeight: 44).background(isOn ? Kit.bone : Kit.raised).contentShape(.rect)
@@ -179,7 +181,7 @@ struct SoundPanel: View {
     @State private var caption = ""
 
     private var box: SongBox { state.songs }
-    private var mood: Mood { Mood(photos: model.photos(set)) }
+    private var mood: Mood { (set.fitsVibe == true ? model.vibe : nil)?.mood(for: model.photos(set)) ?? Mood(photos: model.photos(set)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
@@ -268,7 +270,7 @@ struct SoundPanel: View {
         guard pro.isPro else { model.paywall = .captions; return }
         isWriting = true
         Task {
-            state.ideas = await Captions.ideas(for: model.photos(set), title: set.title, place: model.place(of: set.photos), wish: set.wish)
+            state.ideas = await Captions.ideas(for: model.photos(set), title: set.title, place: model.place(of: set.photos), wish: set.wish, vibe: model.vibe?.title)
             isWriting = false
             if state.ideas.isEmpty { model.problem = "No captions came back. Try again in a moment." }
         }

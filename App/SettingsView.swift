@@ -17,6 +17,21 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button { model.isAskingVibe = true } label: {
+                        HStack(spacing: 14) {
+                            HStack(spacing: 6) { ForEach(model.vibe?.feelings ?? []) { Image(systemName: $0.symbol) } }.font(.title3)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(model.vibe?.title ?? "Set your vibe").font(.body.weight(.medium)).foregroundStyle(Color.ink)
+                                Text(model.vibe == nil ? "What should your posts feel like?" : "Every new set leans this way").font(.subheadline).foregroundStyle(Color.quiet)
+                            }
+                            Spacer(minLength: 0)
+                            Text(model.vibe == nil ? "Choose" : "Change").font(.subheadline.weight(.medium))
+                        }
+                        .frame(minHeight: 52).contentShape(.rect)
+                    }
+                    .accessibilityIdentifier("vibe")
+                } header: { Text("Vibe") }
                 Section("Plan") {
                     if pro.isPro {
                         LabeledContent("Curator Pro", value: "On")
@@ -58,7 +73,7 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Color.paper)
-            .navigationTitle("Settings")
+            .navigationTitle("Profile")
         }
     }
 

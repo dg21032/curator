@@ -53,6 +53,12 @@ enum Topic {
         return total
     }
 
+    /// How close a photo is to a few phrases, for putting photos in order.
+    static func near(_ photo: PhotoTraits, _ phrases: [[Float]]) -> Float? {
+        guard !phrases.isEmpty, let topic = photo.topic, let ordinary = topic.cosine(plain) else { return nil }
+        return phrases.compactMap { topic.cosine($0) }.max().map { $0 - ordinary * plainSize }
+    }
+
     /// 0 to 1, or nil for a photo that hasn't been read.
     static func match(_ photo: PhotoTraits, _ phrase: [Float]) -> Float? {
         guard let topic = photo.topic, let near = topic.cosine(phrase), let ordinary = topic.cosine(plain) else { return nil }

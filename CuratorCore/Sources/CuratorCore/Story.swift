@@ -24,11 +24,11 @@ enum Story {
     }
 
     /// One photo at a time: good, unlike the others, and from a part of the time that has none yet.
-    static func pick(_ pool: [PhotoTraits], count: Int, seeds: [PhotoTraits], wished: [String: Float], isRepeat: (PhotoTraits, PhotoTraits) -> Bool) -> [PhotoTraits]? {
+    static func pick(_ pool: [PhotoTraits], count: Int, seeds: [PhotoTraits], wished: [String: Float], vibe: [String: Float] = [:], isRepeat: (PhotoTraits, PhotoTraits) -> Bool) -> [PhotoTraits]? {
         let dated = pool.filter { $0.date != nil }
         guard let first = dated.compactMap(\.date).min(), let last = dated.compactMap(\.date).max() else { return nil }
         let share = max(last.timeIntervalSince(first) / Double(count), 600)
-        func worth(_ p: PhotoTraits) -> Float { 0.7 * p.quality + 0.8 * (wished[p.id] ?? 0) + (p.faces > 0 ? 0.05 : 0) }
+        func worth(_ p: PhotoTraits) -> Float { 0.7 * p.quality + 0.8 * (wished[p.id] ?? 0) + 0.4 * (vibe[p.id] ?? 0) + (p.faces > 0 ? 0.05 : 0) }
         var set = seeds
         var rest = dated.filter { p in !set.contains { isRepeat($0, p) } }.map { p in
             (photo: p, like: set.map { Similarity.content($0, p) }.max() ?? 0, near: set.compactMap { $0.date.map { abs($0.timeIntervalSince(p.date!)) } }.min() ?? .infinity)

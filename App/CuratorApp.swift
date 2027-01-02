@@ -38,11 +38,12 @@ struct RootView: View {
                     Tab("Sets", systemImage: "square.stack", value: AppModel.Page.sets) { SetsView() }
                     Tab("Browse", systemImage: "photo.on.rectangle.angled", value: AppModel.Page.browse) { BrowseView() }
                     Tab("Feed", systemImage: "square.grid.3x3", value: AppModel.Page.feed) { FeedView() }
-                    Tab("Settings", systemImage: "gearshape", value: AppModel.Page.settings) { SettingsView() }
+                    Tab("Profile", systemImage: "person.crop.circle", value: AppModel.Page.settings) { SettingsView() }
                 }
             }
         }
         .sheet(item: $model.paywall) { ProView(reason: $0) }
+        .sheet(isPresented: $model.isAskingVibe) { VibeView(isFirst: model.saved.vibe == nil) }
         .onChange(of: Reminders.shared.opened) { model.openFromOutside() }
         .alert("Curator", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK") {}

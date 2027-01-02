@@ -20,6 +20,8 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     /// which were counted when they were made.
     var isCounted: Bool?
     var caption: String?
+    /// Whether it was made to suit the vibe of the profile.
+    var fitsVibe: Bool?
     /// Nil in sets from before there was more than `matchEdit`.
     var look: Look?
     /// Photos with a style of their own.
@@ -49,6 +51,8 @@ struct Saved: Codable {
     /// Sets Curator made by itself, and the week it did.
     var ready: [PhotoSet] = []
     var readyWeek: Int?
+    /// What all posts should feel like. Nil until somebody was asked.
+    var vibe: Vibe?
 
     init() {}
 
@@ -65,6 +69,7 @@ struct Saved: Codable {
         plan = (try? c.decodeIfPresent([UUID].self, forKey: .plan)) ?? []
         postDay = try? c.decodeIfPresent(PostDay.self, forKey: .postDay)
         ready = ((try? c.decodeIfPresent([Maybe].self, forKey: .ready)) ?? []).compactMap(\.set)
+        vibe = try? c.decodeIfPresent(Vibe.self, forKey: .vibe)
         readyWeek = try? c.decodeIfPresent(Int.self, forKey: .readyWeek)
     }
 }
@@ -85,6 +90,7 @@ final class AppModel {
     /// The New set page, and words for it from Siri or Shortcuts.
     struct Request: Identifiable { let id = UUID(); var words = "" }
     var request: Request?
+    var isAskingVibe = false
     /// Shown on the New set page, which covers the alert above.
     var notFound: String?
     /// Nothing clearly shows what was asked for, but there are photos that come closest.
@@ -126,7 +132,10 @@ final class AppModel {
     func askForAccess() async {
         _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         checkAccess()
-        if access == .full || access == .limited { await open() }
+        if access == .full || access == .limited {
+            if saved.vibe == nil { isAskingVibe = true }
+            await open()
+        }
     }
 
     /// From a reminder that was tapped. Waits until the sets are loaded.
@@ -209,7 +218,7 @@ final class AppModel {
     }
 
     /// `anyway` takes the closest photos when nothing clearly shows what was asked for. Cancelling the task stops it.
-    func makeSet(lens: Lens, count: Int, format: Format, seeds: [String] = [], source: [String]? = nil, wish text: String = "", fitFeed: Bool = false, anyway: Bool = false) async -> PhotoSet? {
+    func makeSet(lens: Lens, count: Int, format: Format, seeds: [String] = [], source: [String]? = nil, wish text: String = "", fitFeed: Bool = false, fitVibe: Bool = true, anyway: Bool = false) async -> PhotoSet? {
         guard !isMaking else { return nil }
         notFound = nil
         hasCloser = false
@@ -248,6 +257,8 @@ final class AppModel {
         }
         var request = SetRequest(lens: lens, count: count, seeds: seeds, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
                                  feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], wished: wished, roll: UInt64(Date().timeIntervalSince1970 * 10))
+        let isVibed = fitVibe && vibe != nil
+        if isVibed { request.vibe = await vibeScores() }
         request.isLoose = isLoose
         request.hasSubject = hasSubject
         request.isWhole = source != nil || !wish.isEmpty
@@ -265,6 +276,7 @@ final class AppModel {
         await scanner.detail(built.ids)
         if Task.isCancelled { return nil }
         var set = make(built, lens: lens, format: format)
+        set.fitsVibe = isVibed
         if !wish.isEmpty {
             let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
             set.wish = words
@@ -324,6 +336,59 @@ final class AppModel {
         }.value
     }
 
+    // MARK: Vibe
+
+    /// The feeling somebody chose, if they chose one.
+    var vibe: Vibe? { saved.vibe.flatMap { $0.isEmpty ? nil : $0 } }
+
+    func setVibe(_ new: Vibe) {
+        let isNew = new != (saved.vibe ?? Vibe())
+        saved.vibe = new
+        keptVibe = nil
+        save()
+        guard isNew else { return }
+        // The sets that are waiting were made for the old one.
+        getting?.cancel()
+        getting = Task {
+            while scanner.judged < min(max(scanner.total, 1), 200) { try? await Task.sleep(for: .seconds(1)); if Task.isCancelled { return } }
+            await refill(WeeklySets.number(of: Date()))
+            if !Task.isCancelled { getting = nil }
+        }
+    }
+
+    @ObservationIgnored private var keptVibe: (vibe: Vibe, judged: Int, total: Int, scores: [String: Float])?
+
+    private func vibeScores() async -> [String: Float] {
+        guard let vibe else { return [:] }
+        if let keptVibe, keptVibe.vibe == vibe, keptVibe.total == scanner.total, scanner.judged == keptVibe.judged || (!scanner.isDone && scanner.judged - keptVibe.judged < max(200, keptVibe.judged / 10)) { return keptVibe.scores }
+        let found = await scores(for: vibe)
+        keptVibe = (vibe, scanner.judged, scanner.total, found)
+        return found
+    }
+
+    private func scores(for vibe: Vibe) async -> [String: Float] {
+        let shelf = scanner.shelf
+        return await Task.detached(priority: .userInitiated) {
+            let phrases = vibe.phrases.compactMap { Topic.phrase($0) }
+            return vibe.scores(shelf.photos().map { (grade: $0.grade, id: $0.id, near: Topic.near($0, phrases)) })
+        }.value
+    }
+
+    /// The photos that already feel like it, no two of them alike.
+    func closest(to vibe: Vibe, count: Int) async -> [String] {
+        guard !vibe.isEmpty else { return [] }
+        let found = await scores(for: vibe), shelf = scanner.shelf, out = excluded
+        return await Task.detached(priority: .userInitiated) {
+            var chosen: [PhotoTraits] = []
+            for p in shelf.photos().filter({ !$0.isUtility && !out.contains($0.id) }).sorted(by: { (found[$0.id] ?? 0) + 0.1 * $0.quality > (found[$1.id] ?? 0) + 0.1 * $1.quality }).prefix(400) {
+                if chosen.contains(where: { Similarity.content($0, p) > 0.75 }) { continue }
+                chosen.append(p)
+                if chosen.count == count { break }
+            }
+            return chosen.map(\.id)
+        }.value
+    }
+
     // MARK: Sets that are ready
 
     @ObservationIgnored private var getting: Task<Void, Never>?
@@ -356,14 +421,16 @@ final class AppModel {
     private func refill(_ week: Int) async {
         isGettingReady = true
         defer { isGettingReady = false }
-        let shelf = scanner.shelf, out = excluded
+        let shelf = scanner.shelf, out = excluded, vibe = await vibeScores()
         let past = (saved.sets + saved.ready).map { Set($0.photos) }, roll = UInt64(Date().timeIntervalSince1970)
         let found = await Task.detached(priority: .utility) { () -> [(BuiltSet, Lens)] in
             let known = shelf.photos().filter(\.isCurrent)
             var made: [(BuiltSet, Lens)] = [], earlier = past
             let new = SetBuilder(photos: Array(known.prefix(1500))), all = SetBuilder(photos: known)
             for (lens, builder, count) in [(Lens.story, all, 10), (.blend, new, 7), (.color, all, 7)] {
-                guard let set = builder.build(SetRequest(lens: lens, count: count, excluded: out.union(made.flatMap(\.0.ids)), earlier: earlier, roll: roll)), set.ids.count >= 4 else { continue }
+                var request = SetRequest(lens: lens, count: count, excluded: out.union(made.flatMap(\.0.ids)), earlier: earlier, roll: roll)
+                request.vibe = vibe
+                guard let set = builder.build(request), set.ids.count >= 4 else { continue }
                 made.append((set, lens))
                 earlier.append(Set(set.ids))
             }
@@ -374,7 +441,7 @@ final class AppModel {
             if scanner.isDone { triedWith = scanner.total } // nothing more turns up until there are other photos
             return
         }
-        saved.ready = found.map { make($0, lens: $1, format: .portrait) }
+        saved.ready = found.map { var set = make($0, lens: $1, format: .portrait); set.fitsVibe = !vibe.isEmpty; return set }
         saved.readyWeek = week
         save()
     }
@@ -498,8 +565,8 @@ final class AppModel {
             let fitting = SetBuilder.fitting(builder.photos, await scores(for: text, wish), isLoose: wish.isLoose, hasSubject: !wish.subjects.isEmpty), here = Set(fitting.map(\.id))
             builder = SetBuilder(photos: fitting + set.photos.filter { !here.contains($0) }.compactMap { traits[$0] })
         }
-        let found = builder
-        return await Task.detached(priority: .userInitiated) { found.alternatives(for: photo, in: set.photos, lens: set.lens, excluded: excluded, limit: limit) }.value
+        let found = builder, vibe = set.fitsVibe == true ? await vibeScores() : [:]
+        return await Task.detached(priority: .userInitiated) { found.alternatives(for: photo, in: set.photos, lens: set.lens, excluded: excluded, vibe: vibe, limit: limit) }.value
     }
 
     func neverSuggest(_ photo: String) { saved.never.insert(photo); save() }

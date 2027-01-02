@@ -19,6 +19,7 @@ struct SetsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if model.scanner.isScanning { ReadingLine() }
+                    vibe
                     if !model.saved.ready.isEmpty { ready }
                     if model.saved.sets.isEmpty, model.saved.ready.isEmpty { empty }
                     if !model.saved.sets.isEmpty, !model.saved.ready.isEmpty { Text("Yours").font(.wallSmall).padding(.horizontal, 20).accessibilityAddTraits(.isHeader) }
@@ -49,6 +50,24 @@ struct SetsView: View {
                 model.request = .init(words: new)
             }
         }
+    }
+
+    /// The feeling everything leans toward, one tap away.
+    private var vibe: some View {
+        Button { model.isAskingVibe = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: model.vibe?.feelings.first?.symbol ?? "sparkles").font(.title3)
+                Text(model.vibe.map { "Your vibe: \($0.title)" } ?? "Set your vibe").font(.body.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Text(model.vibe == nil ? "Choose" : "Change").font(.subheadline)
+            }
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 52)
+            .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 4)).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .frame(width: room.isWide ? room.middle : nil)
+        .accessibilityIdentifier("vibeCard")
     }
 
     /// Sets nobody asked for, so there's something to look at from the first minute.
@@ -197,6 +216,7 @@ struct MakeSetView: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var seeds: [String]
     @State private var fitFeed = false
+    @State private var fitVibe = true
     @State private var text = ""
     @State private var paywall: ProReason?
     @State private var search: Task<Void, Never>?
@@ -224,6 +244,9 @@ struct MakeSetView: View {
             Form {
                 if let from, let source { Section { LabeledContent("From", value: "\(from), \(source.count.formatted()) photos") } }
                 words
+                if let vibe = model.vibe {
+                    Section { Toggle(isOn: $fitVibe) { VStack(alignment: .leading, spacing: 2) { Text("Fit my vibe"); Text(vibe.title).font(.subheadline).foregroundStyle(Color.quiet) } }.accessibilityIdentifier("fitVibe") }
+                }
                 Section { kinds } header: { Text("What they share") } footer: { Text(lens.detail + ".") }
                 start
                 Section {
@@ -352,7 +375,7 @@ struct MakeSetView: View {
     private func find(anyway: Bool = false) {
         isTyping = false
         search = Task {
-            let set = await model.makeSet(lens: lens, count: count, format: format, seeds: seeds, source: source, wish: text, fitFeed: fitFeed, anyway: anyway)
+            let set = await model.makeSet(lens: lens, count: count, format: format, seeds: seeds, source: source, wish: text, fitFeed: fitFeed, fitVibe: fitVibe, anyway: anyway)
             guard let set, !Task.isCancelled else { return }
             search = nil
             dismiss()

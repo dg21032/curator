@@ -18,7 +18,7 @@ enum Captions {
         return " Taken in \(first.formatted(.dateTime.month(.wide).year()))."
     }
 
-    static func ideas(for photos: [PhotoTraits], title: String, place: String?, wish: String?) async -> [String] {
+    static func ideas(for photos: [PhotoTraits], title: String, place: String?, wish: String?, vibe: String?) async -> [String] {
         #if canImport(FoundationModels)
         guard #available(iOS 26, *), isAvailable else { return [] }
         var counts: [String: Int] = [:]
@@ -28,7 +28,7 @@ enum Captions {
         You write short captions for photo posts. Each is under 12 words, plain and specific, in lowercase or sentence case. \
         No hashtags, no emoji, no quotation marks, no exclamation marks. Use the place, the time and what was asked for when they're given. Never invent names, places or events.
         """)
-        let answer = try? await session.respond(to: "Write 4 different captions for one set of \(photos.count) photos. The look: \(title). The photos show: \(seen).\(place.map { " Taken in \($0)." } ?? "")\(when(photos))\(wish.map { " What they asked for: \($0)." } ?? "") One caption on each line, without numbers.")
+        let answer = try? await session.respond(to: "Write 4 different captions for one set of \(photos.count) photos. The look: \(title). The photos show: \(seen).\(place.map { " Taken in \($0)." } ?? "")\(when(photos))\(wish.map { " What they asked for: \($0)." } ?? "")\(vibe.map { " The feeling to go for: \($0)." } ?? "") One caption on each line, without numbers.")
         return (answer?.content ?? "").split(separator: "\n")
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " -•*\"“”0123456789.")) }
             .filter { !$0.isEmpty }.prefix(4).map { $0 }

@@ -675,6 +675,32 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(p.isSettled(now)); XCTAssertEqual(p.modified, now.addingTimeInterval(day))
     }
 
+    func testAVibeLeansSetsWithoutRulingAnythingOut() throws {
+        let moody = Vibe(feelings: [.moody]), playful = Vibe(feelings: [.playful])
+        let dark = photo("dark", pixels(0.16, 0.14, 0.2)), bright = photo("bright", pixels(1, 0.7, 0.3))
+        func scores(_ v: Vibe) -> [String: Float] { v.scores([dark, bright].map { (grade: $0.grade, id: $0.id, near: nil) }) }
+        XCTAssertGreaterThan(scores(moody)["dark"]!, scores(moody)["bright"]!); XCTAssertGreaterThan(scores(playful)["bright"]!, scores(playful)["dark"]!)
+        // Words count, by themselves and when they name a feeling.
+        XCTAssertEqual(Vibe(words: "dark and mysterious").all, [.moody]); XCTAssertEqual(Vibe(words: "slow mornings").all, [])
+        let worded = Vibe(words: "slow mornings").scores([(grade: dark.grade, id: "dark", near: 0.1), (grade: bright.grade, id: "bright", near: 0.3)])
+        XCTAssertGreaterThan(worded["bright"]!, worded["dark"]!)
+        XCTAssertTrue(Vibe(words: "  ").isEmpty); XCTAssertEqual(Vibe().scores([(grade: dark.grade, id: "dark", near: nil)]), [:]); XCTAssertNil(Vibe().look)
+        // The same library gives a different set for a different vibe, and a full one either way.
+        let all = library(), builder = SetBuilder(photos: all)
+        func share(_ prefix: String) -> Int {
+            var request = SetRequest(lens: .blend, count: 7, roll: 3)
+            request.vibe = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.id.hasPrefix(prefix) ? 1 : 0) })
+            let ids = builder.build(request)!.ids
+            XCTAssertEqual(ids.count, 7)
+            return ids.filter { $0.hasPrefix(prefix) }.count
+        }
+        XCTAssertEqual(share("cool"), 7); XCTAssertEqual(share("warm"), 7)
+        // Saved and read again, also with a feeling this version doesn't know.
+        XCTAssertEqual(try JSONDecoder().decode(Vibe.self, from: JSONEncoder().encode(Vibe(feelings: [.calm, .bold], words: "sea"))), Vibe(feelings: [.calm, .bold], words: "sea"))
+        XCTAssertEqual(try JSONDecoder().decode(Vibe.self, from: Data(#"{"feelings":["calm","zen"]}"#.utf8)).feelings, [.calm])
+        for one in Feeling.allCases { XCTAssertFalse(one.scenes.isEmpty); XCTAssertFalse(one.look.isPlain, one.rawValue) }
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

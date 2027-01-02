@@ -125,7 +125,7 @@ while :; do
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
       vision
-      taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testThePlanForAFeed testSetsAreReady testTheFreePlanCountsSaves && passed=1
+      taps "$out/shots" testASetFromStartToFinish testASetFromAnAlbum testASetFromWords testThePlanForAFeed testSettingAVibe testSetsAreReady testTheFreePlanCountsSaves && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       [ -n "$passed" ] && { duo "$out/shots/duo" || passed=""; }
     fi
