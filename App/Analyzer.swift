@@ -56,12 +56,21 @@ enum Analyzer {
         } else if let object = saliency.results?.first?.salientObjects?.max(by: { $0.confidence < $1.confidence }) {
             focus = CGPoint(x: object.boundingBox.midX, y: 1 - object.boundingBox.midY)
         }
+        var content = print.results?.first.flatMap(numbers)
+        var beautyScore = score?.overallScore ?? 0
+        #if targetEnvironment(simulator)
+        // The simulator's models answer the same for every photo, which would make them all duplicates. A tiny copy of the
+        // picture stands in. tools/vision_check.swift runs the real ones on a Mac.
+        let small = pixels(image, side: 8) ?? []
+        content = ContentPrint(small.flatMap { [$0.l - 0.5, $0.a * 3, $0.b * 3] })
+        beautyScore = Grade(pixels: colors).contrast
+        #endif
         return PhotoTraits(
             id: asset.localIdentifier, date: asset.creationDate,
             aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)),
             palette: Palette.extract(from: colors), grade: Grade(pixels: colors),
-            content: print.results?.first.flatMap(numbers), labels: Array(labels),
-            quality: min(1, (score?.overallScore ?? 0) + (asset.isFavorite ? 0.3 : 0) - (isDull ? 0.15 : 0)), isUtility: isDull && isPaperwork,
+            content: content, labels: Array(labels),
+            quality: min(1, beautyScore + (asset.isFavorite ? 0.3 : 0) - (isDull ? 0.15 : 0)), isUtility: isDull && isPaperwork,
             faces: found.count, focusX: Float(focus.x), focusY: Float(focus.y)
         )
     }

@@ -31,6 +31,13 @@ phone() { # name: starts that simulator with the sample photos in it
   limit 180 xcrun simctl addmedia "$D" Samples/*.jpg
   note "SIMULATOR UP"
 }
+vision() { # the real models, on this Mac, with the samples, the simulator's own photos and a near copy of one
+  mkdir -p "$RUNNER_TEMP/real"; [ -f "$RUNNER_TEMP/real/done" ] && return
+  find "$HOME/Library/Developer/CoreSimulator/Devices/$D/data/Media/DCIM" -iname 'IMG_0*' \( -iname '*.jpg' -o -iname '*.heic' \) 2> /dev/null | grep -vE 'IMG_00(0[7-9]|[1-9])' | head -8 | while read -r f; do cp "$f" "$RUNNER_TEMP/real/"; done
+  cp Samples/00-gold.jpg "$RUNNER_TEMP/real/a-copy.jpg"; sips -c 1150 860 "$RUNNER_TEMP/real/a-copy.jpg" --out "$RUNNER_TEMP/real/b-copy.jpg" > /dev/null
+  swiftc -O tools/vision_check.swift -o "$RUNNER_TEMP/check" 2>> "$out/vision_mac.txt" && limit 400 "$RUNNER_TEMP/check" Samples/*.jpg "$RUNNER_TEMP"/real/*.* >> "$out/vision_mac.txt" 2>&1
+  touch "$RUNNER_TEMP/real/done"
+}
 ready() { # installs the app and lets it measure the sample photos first, because that keeps every core of this small Mac busy
   xcrun simctl terminate "$D" $BUNDLE_ID 2> /dev/null; xcrun simctl uninstall "$D" $BUNDLE_ID 2> /dev/null
   xcrun simctl install "$D" build/Build/Products/Debug-iphonesimulator/Curator.app; xcrun simctl privacy "$D" grant photos $BUNDLE_ID
@@ -95,6 +102,7 @@ while :; do
     note "BUILD OK"; grep "warning:" build.log | grep -v appintents | sort -u | head -20 >> "$out/result.txt"; publish "Built ${sha::7}"
     if echo "$message" | grep -qF "[quick]"; then passed=1; else
       phone "iPhone Duo" # closed, it's like any other iPhone
+      vision
       taps "$out/shots" testASetFromStartToFinish testTheFreePlanStopsAtThree && passed=1
       note "TESTS DONE"; publish "Tested ${sha::7}"
       duo "$out/shots/duo" || passed=""
