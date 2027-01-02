@@ -36,8 +36,8 @@ enum Analyzer {
         guard var traits = old, let asset = asset ?? Library.asset(id), let image = await Library.thumbnail(asset, side: 360) else { return old.map(unjudged) }
         return await on(models) {
             let handler = VNImageRequestHandler(cgImage: image)
-            let print = VNGenerateImageFeaturePrintRequest(), beauty = VNCalculateImageAestheticsScoresRequest()
-            run([print, beauty], handler)
+            let print = VNGenerateImageFeaturePrintRequest(), beauty = VNCalculateImageAestheticsScoresRequest(), classify = VNClassifyImageRequest()
+            run([print, beauty, classify], handler)
             let score = beauty.results?.first
             let isDull = score?.isUtility ?? false
             traits.content = print.results?.first.flatMap(numbers)
@@ -45,8 +45,6 @@ enum Analyzer {
             // Apple also calls a photo "utility" when it only isn't memorable, such as a plain wall. Photographers post
             // those. So it takes paperwork in the picture to leave one out, and the rest only rank lower.
             if isDull {
-                let classify = VNClassifyImageRequest()
-                run([classify], handler)
                 traits.isUtility = (classify.results ?? []).contains { $0.confidence > 0.4 && paperwork.contains($0.identifier) }
                 quality -= 0.15
             }
@@ -60,6 +58,8 @@ enum Analyzer {
             quality = traits.grade.contrast
             traits.isUtility = false
             #endif
+            // Words in a wish are matched to these, so they're looser than the ones a set is named after.
+            traits.labels = labels(classify, 0.5, 12)
             traits.quality = quality
             traits.level = 1
             return traits
@@ -73,15 +73,14 @@ enum Analyzer {
         return t
     }
 
-    // MARK: What it's called, and where to crop
+    // MARK: Where to crop
 
     static func detail(_ id: String, _ asset: PHAsset?, _ old: PhotoTraits?) async -> PhotoTraits? {
         guard var traits = old, let asset = asset ?? Library.asset(id), let image = await Library.thumbnail(asset, side: 360) else { return old }
         return await on(models) {
             let handler = VNImageRequestHandler(cgImage: image)
-            let classify = VNClassifyImageRequest(), faces = VNDetectFaceRectanglesRequest(), saliency = VNGenerateAttentionBasedSaliencyImageRequest()
-            run([classify, faces, saliency], handler)
-            traits.labels = (classify.results ?? []).filter { $0.hasMinimumPrecision(0.7, forRecall: 0.1) }.prefix(6).map(\.identifier)
+            let faces = VNDetectFaceRectanglesRequest(), saliency = VNGenerateAttentionBasedSaliencyImageRequest()
+            run([faces, saliency], handler)
             let found = (faces.results ?? []).filter { $0.confidence > 0.5 }
             traits.faces = found.count
             // Crops keep faces first, then whatever draws the eye. Vision counts from the bottom left.
@@ -96,6 +95,10 @@ enum Analyzer {
             traits.level = 2
             return traits
         }
+    }
+
+    private static func labels(_ request: VNClassifyImageRequest, _ precision: Float, _ count: Int) -> [String] {
+        (request.results ?? []).filter { $0.hasMinimumPrecision(precision, forRecall: 0.1) }.prefix(count).map(\.identifier)
     }
 
     static func hasFace(_ image: CGImage) async -> Bool {

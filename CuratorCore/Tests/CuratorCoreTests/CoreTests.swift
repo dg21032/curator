@@ -285,6 +285,48 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(Trips.find([]).isEmpty)
     }
 
+    // MARK: Asking in words
+
+    var newYork: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/New_York")!
+        return c
+    }
+
+    func wish(_ text: String) -> Wish { Wish(text, now: newYork.date(from: DateComponents(year: 2027, month: 1, day: 1))!, calendar: newYork) }
+
+    func testWishesAreUnderstood() {
+        let a = wish("Moody beach photos at sunset, last summer")
+        XCTAssertEqual(a.subjects, ["beach"]); XCTAssertEqual(a.light, [.moody]); XCTAssertTrue(a.hours.contains(19))
+        XCTAssertEqual(a.months, [6, 7, 8]); XCTAssertEqual(a.years, [2026])
+        let b = wish("black and white architecture")
+        XCTAssertEqual(b.light, [.mono]); XCTAssertEqual(b.colors, []); XCTAssertEqual(b.subjects, ["architecture"])
+        let c = wish("terracotta and sage tones, film look")
+        XCTAssertEqual(c.colors, ["orange", "green"]); XCTAssertEqual(c.light, [.faded]); XCTAssertEqual(c.subjects, [])
+        XCTAssertEqual(wish("June 2025").years, [2025]); XCTAssertEqual(wish("June 2025").months, [6])
+        XCTAssertEqual(wish("golden hour").light, [.warm])
+        XCTAssertTrue(wish("portraits of friends").wantsPeople)
+        XCTAssertTrue(wish("  ").isEmpty); XCTAssertTrue(wish("nice photos with a good vibe").isEmpty)
+        XCTAssertEqual(wish("dark blue nights").summary, ["blue", "dark", "night"])
+    }
+
+    func testAWishPicksPhotosThatFit() {
+        var all = library()
+        for i in all.indices { all[i].labels = all[i].id.hasPrefix("cool") ? ["ocean", "outdoor"] : all[i].id.hasPrefix("warm") ? ["food"] : ["building"] }
+        let meanings: [String: [String: Float]] = ["sea": ["ocean": 0.9], "architecture": ["building": 0.9]]
+        func set(_ text: String) -> BuiltSet? {
+            let w = wish(text)
+            let scores = Dictionary(uniqueKeysWithValues: all.map { ($0.id, w.score($0, meanings: meanings, calendar: newYork) ?? 0) })
+            return SetBuilder(photos: all).build(SetRequest(lens: .blend, count: 6, wished: scores))
+        }
+        XCTAssertTrue(set("the sea")!.ids.allSatisfy { $0.hasPrefix("cool") })
+        XCTAssertTrue(set("blue")!.ids.allSatisfy { $0.hasPrefix("cool") })
+        XCTAssertTrue(set("warm orange")!.ids.allSatisfy { $0.hasPrefix("warm") })
+        XCTAssertTrue(set("black and white architecture")!.ids.allSatisfy { $0.hasPrefix("mono") })
+        XCTAssertNil(set("giraffes"))
+        XCTAssertNil(set("blue in 1999"))
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

@@ -28,15 +28,18 @@ public struct SetRequest: Sendable {
     public var earlier: [Set<String>]
     /// Lean toward these, such as the photos already in someone's feed.
     public var feed: [PhotoTraits]
+    /// How well each photo fits what was asked for in words, 0 to 1. Empty when nothing was.
+    public var wished: [String: Float]
     public var roll: UInt64
 
-    public init(lens: Lens, count: Int, seed: String? = nil, excluded: Set<String> = [], earlier: [Set<String>] = [], feed: [PhotoTraits] = [], roll: UInt64 = 1) {
+    public init(lens: Lens, count: Int, seed: String? = nil, excluded: Set<String> = [], earlier: [Set<String>] = [], feed: [PhotoTraits] = [], wished: [String: Float] = [:], roll: UInt64 = 1) {
         self.lens = lens
         self.count = count
         self.seed = seed
         self.excluded = excluded
         self.earlier = earlier
         self.feed = feed
+        self.wished = wished
         self.roll = roll
     }
 }
@@ -97,6 +100,9 @@ public struct SetBuilder: Sendable {
         var pool = usable(excluding: request.excluded)
         // Without the models there's no telling what a photo shows.
         if request.lens == .subject { pool.removeAll { $0.content == nil && $0.labels.isEmpty } }
+        if !request.wished.isEmpty {
+            pool = Self.fitting(pool, request.wished)
+        }
         if let seed = request.seed {
             // A photo chosen by hand is always allowed.
             guard let start = self[seed] else { return nil }
@@ -118,6 +124,7 @@ public struct SetBuilder: Sendable {
                 let fits = set.reduce(Float(0)) { total, p in total + fit(p, feed: request.feed) } / size
                 score += 0.8 * fits
             }
+            if !request.wished.isEmpty { score += 1.5 * set.reduce(Float(0)) { $0 + (request.wished[$1.id] ?? 0) } / size }
             if overlap < 0.8, score > (best?.score ?? -.infinity) { best = (set, score) }
         }
         return best.map { finish($0.ids) }
@@ -144,6 +151,13 @@ public struct SetBuilder: Sendable {
         }
         found.sort { $0.score > $1.score }
         return found.prefix(limit).map(\.photo)
+    }
+
+    /// Photos that fit what was asked for: at least a fair match, and close to the best one there is.
+    public static func fitting(_ photos: [PhotoTraits], _ wished: [String: Float]) -> [PhotoTraits] {
+        let best = photos.compactMap { wished[$0.id] }.max() ?? 0
+        let floor = max(0.45, best * 0.75)
+        return photos.filter { (wished[$0.id] ?? 0) >= floor }
     }
 
     public func match(of ids: [String]) -> SetMatch { match(ids.compactMap { self[$0] }) }
@@ -195,7 +209,7 @@ public struct SetBuilder: Sendable {
             let low = Int(Float(i) * size), high = max(low + 1, min(pool.count, Int(Float(i + 1) * size)))
             let tries = (0..<3).map { _ in pool[low + Int(random.next() % UInt64(high - low))] }
             func worth(_ p: PhotoTraits) -> Float {
-                p.quality - (used.contains(p.id) ? 0.6 : 0) + (request.feed.isEmpty ? 0 : fit(p, feed: request.feed))
+                p.quality + 2 * (request.wished[p.id] ?? 0) - (used.contains(p.id) ? 0.6 : 0) + (request.feed.isEmpty ? 0 : fit(p, feed: request.feed))
             }
             if let best = tries.max(by: { worth($0) < worth($1) }) { chosen.append(best) }
         }
@@ -226,7 +240,7 @@ public struct SetBuilder: Sendable {
                 // Sets about a subject are meant to look alike. The others need something new in each photo.
                 let repeats = lens == .subject ? max(0, r.closest - 0.9) * 4 : max(0, r.closest - 0.6) * 0.9
                 let bonus = request.feed.isEmpty ? 0 : 0.3 * fit(r.photo, feed: request.feed)
-                let score = together - repeats + 0.12 * r.photo.quality + bonus
+                let score = together - repeats + 0.12 * r.photo.quality + bonus + 0.5 * (request.wished[r.photo.id] ?? 0)
                 if score > bestScore { bestScore = score; best = i }
             }
             let pick = rest.remove(at: best)

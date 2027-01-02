@@ -66,7 +66,7 @@ public enum Words {
     }
 
     /// Something Vision saw in most of the photos.
-    public static func commonLabel(_ photos: [PhotoTraits]) -> String? {
+    public static func commonLabel(_ photos: [PhotoTraits]) -> String? { // labels come surest first
         var counts: [String: Int] = [:]
         for p in photos { for l in Set(p.labels) where !tooVague.contains(l) { counts[l, default: 0] += 1 } }
         guard let best = counts.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), best.value * 2 >= photos.count else { return nil }

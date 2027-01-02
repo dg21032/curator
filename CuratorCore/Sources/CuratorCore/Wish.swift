@@ -1,0 +1,165 @@
+import Foundation
+
+/// What someone typed they'd like, such as "moody beach at sunset last summer". Colors, light and dates are checked against
+/// what was measured. Every other word is matched to what Vision saw in the photos.
+public struct Wish: Sendable, Equatable {
+    public enum Light: String, Sendable, CaseIterable { case dark, bright, moody, soft, vivid, muted, faded, contrast, warm, cool, mono }
+
+    public private(set) var colors: [String] = []
+    public private(set) var light: [Light] = []
+    /// Hours of the day, 0 to 23.
+    public private(set) var hours: Set<Int> = []
+    public private(set) var timeName: String?
+    public private(set) var months: Set<Int> = []
+    public private(set) var monthName: String?
+    public private(set) var years: Set<Int> = []
+    public private(set) var wantsPeople = false
+    /// Words about what's in the photo.
+    public private(set) var subjects: [String] = []
+
+    public var isEmpty: Bool { colors.isEmpty && light.isEmpty && hours.isEmpty && months.isEmpty && years.isEmpty && subjects.isEmpty && !wantsPeople }
+
+    public init(_ text: String, now: Date = Date(), calendar: Calendar = .current) {
+        var words = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
+        let all = " " + words.joined(separator: " ") + " "
+        func take(_ phrase: String) -> Bool {
+            guard all.contains(" \(phrase) ") else { return false }
+            let parts = phrase.split(separator: " ").map(String.init)
+            if let i = words.indices.first(where: { i in i + parts.count <= words.count && Array(words[i..<i + parts.count]) == parts }) { words.removeSubrange(i..<i + parts.count) }
+            return true
+        }
+        let year = calendar.component(.year, from: now)
+        if take("last year") { years.insert(year - 1) }
+        if take("this year") { years.insert(year) }
+        for season in Self.seasons {
+            for (phrase, offset) in [("last \(season.name)", -1), ("this \(season.name)", 0), (season.name, nil as Int?)] where months.isEmpty && take(phrase) {
+                months = season.months
+                monthName = season.name
+                // "Last summer" is the newest one that's over.
+                if let offset {
+                    let month = calendar.component(.month, from: now), isOver = month > (season.months.max() ?? 12)
+                    years.insert(offset == 0 ? year : isOver ? year : year - 1)
+                }
+            }
+        }
+        for phrase in ["black and white", "b w", "monochrome", "grayscale", "greyscale"] where take(phrase) { light.append(.mono); break }
+        for (phrase, name, range) in Self.times where take(phrase) {
+            hours.formUnion(range)
+            if timeName == nil { timeName = name }
+            if phrase == "golden hour" { light.append(.warm) }
+        }
+        for (i, month) in Self.months.enumerated() where take(month) || (month != "may" && take(String(month.prefix(3)))) {
+            months.insert(i + 1)
+            monthName = month.capitalized
+        }
+        for word in words {
+            if let n = Int(word), (1990...year + 1).contains(n) { years.insert(n) }
+            else if let l = Self.lights[word] { if !light.contains(l) { light.append(l) } }
+            else if let color = Self.colors[word] { if !colors.contains(color) { colors.append(color) } }
+            else if Self.people.contains(word) { wantsPeople = true; subjects.append(word) }
+            else if word.count > 2, !Self.filler.contains(word), !subjects.contains(word) { subjects.append(word) }
+        }
+    }
+
+    /// What was understood, to show before a set is made.
+    public var summary: [String] {
+        subjects + colors + light.map { $0 == .mono ? "black and white" : $0 == .contrast ? "high contrast" : $0.rawValue }
+            + [timeName, monthName].compactMap { $0 } + years.sorted().map(String.init)
+    }
+
+    /// 0 to 1, or nil when nothing was asked for. `meanings` says how well each of Vision's labels fits each subject word.
+    public func score(_ photo: PhotoTraits, meanings: [String: [String: Float]], calendar: Calendar = .current) -> Float? {
+        guard !isEmpty else { return nil }
+        var total: Float = 0, weight: Float = 0
+        func add(_ value: Float, _ w: Float) { total += min(max(value, 0), 1) * w; weight += w }
+        // Dates are facts, so a photo from another time doesn't fit at all.
+        if !months.isEmpty || !years.isEmpty {
+            guard let date = photo.date else { return 0 }
+            let parts = calendar.dateComponents([.year, .month], from: date)
+            if !months.isEmpty, !months.contains(parts.month ?? 0) { return 0 }
+            if !years.isEmpty, !years.contains(parts.year ?? 0) { return 0 }
+            add(1, 0.5)
+        }
+        if !hours.isEmpty {
+            guard let date = photo.date else { return 0 }
+            add(hours.contains(calendar.component(.hour, from: date)) ? 1 : 0, 0.7)
+        }
+        for l in light { add(Self.fit(l, photo.grade), 1) }
+        for name in colors { add(Self.fit(name, photo.palette), 1) }
+        // What's in the photo matters most.
+        for word in subjects {
+            let known = meanings[word] ?? [:]
+            var best = photo.labels.map { known[$0] ?? 0 }.max() ?? 0
+            if Self.people.contains(word), photo.faces > 0 { best = 1 }
+            add(best, 1.6)
+        }
+        return weight > 0 ? total / weight : nil
+    }
+
+    private static func fit(_ light: Light, _ g: Grade) -> Float {
+        /// 0 at `low`, 1 at `high`, and the other way around when high is smaller.
+        func ramp(_ v: Float, _ low: Float, _ high: Float) -> Float { min(max((v - low) / (high - low), 0), 1) }
+        switch light {
+        case .dark: return ramp(g.middle, 0.6, 0.35)
+        case .bright: return ramp(g.middle, 0.55, 0.78)
+        case .moody: return (ramp(g.middle, 0.68, 0.42) + ramp(g.chroma, 0.12, 0.05)) / 2
+        case .soft: return (ramp(g.contrast, 0.28, 0.16) + ramp(g.chroma, 0.13, 0.07)) / 2
+        case .vivid: return ramp(g.chroma, 0.05, 0.12)
+        case .muted: return g.isBlackAndWhite ? 0.3 : ramp(g.chroma, 0.1, 0.045)
+        case .faded: return (ramp(g.black, 0.15, 0.32) + ramp(g.contrast, 0.27, 0.17)) / 2
+        case .contrast: return ramp(g.contrast, 0.17, 0.28)
+        case .warm: return ramp(g.warmth, 0, 0.07)
+        case .cool: return ramp(g.warmth, 0.01, -0.05)
+        case .mono: return g.isBlackAndWhite ? 1 : 0
+        }
+    }
+
+    /// The share of the photo in that color. A third of it is plenty.
+    private static func fit(_ name: String, _ palette: [Swatch]) -> Float {
+        let share = palette.reduce(Float(0)) { $0 + (isColor(name, $1.color) ? $1.weight : 0) }
+        return min(share / 0.33, 1)
+    }
+
+    static func isColor(_ name: String, _ c: Lab) -> Bool {
+        let hue = c.hue, colorful = c.chroma > 0.035
+        switch name {
+        case "black": return c.l < 0.28 && c.chroma < 0.05
+        case "white": return c.l > 0.88 && c.chroma < 0.04
+        case "gray": return c.chroma < 0.03 && (0.3...0.88).contains(c.l)
+        case "red": return colorful && (hue < 40 || hue > 350) && c.l < 0.75
+        case "pink": return colorful && (hue < 35 || hue > 325) && c.l > 0.6
+        case "orange": return colorful && (40..<78).contains(hue) && c.l > 0.5
+        case "brown": return c.chroma > 0.025 && (35..<95).contains(hue) && c.l < 0.58
+        case "beige": return (0.015..<0.09).contains(c.chroma) && (45..<110).contains(hue) && c.l > 0.7
+        case "yellow": return colorful && (78..<115).contains(hue) && c.l > 0.6
+        case "green": return c.chroma > 0.025 && (115..<175).contains(hue)
+        case "teal": return colorful && (175..<225).contains(hue)
+        case "blue": return colorful && (215..<285).contains(hue)
+        case "purple": return colorful && (285..<335).contains(hue)
+        default: return false
+        }
+    }
+
+    private static let colors: [String: String] = [
+        "black": "black", "white": "white", "gray": "gray", "grey": "gray", "silver": "gray", "red": "red", "crimson": "red", "burgundy": "red", "pink": "pink", "blush": "pink", "rose": "pink",
+        "orange": "orange", "terracotta": "orange", "rust": "orange", "amber": "orange", "peach": "orange", "brown": "brown", "earthy": "brown", "earth": "brown", "beige": "beige", "cream": "beige", "sand": "beige", "tan": "beige", "neutral": "beige",
+        "yellow": "yellow", "gold": "yellow", "green": "green", "olive": "green", "sage": "green", "teal": "teal", "turquoise": "teal", "cyan": "teal", "blue": "blue", "navy": "blue", "purple": "purple", "violet": "purple", "lilac": "purple", "lavender": "purple",
+    ]
+    private static let lights: [String: Light] = [
+        "dark": .dark, "dim": .dark, "shadowy": .dark, "bright": .bright, "light": .bright, "airy": .bright, "sunny": .bright, "moody": .moody, "gloomy": .moody, "dramatic": .contrast, "soft": .soft, "dreamy": .soft, "gentle": .soft, "calm": .soft,
+        "vivid": .vivid, "colorful": .vivid, "colourful": .vivid, "vibrant": .vivid, "bold": .vivid, "muted": .muted, "minimal": .muted, "subtle": .muted, "faded": .faded, "film": .faded, "vintage": .faded, "retro": .faded,
+        "contrast": .contrast, "contrasty": .contrast, "punchy": .contrast, "warm": .warm, "golden": .warm, "cozy": .warm, "cool": .cool, "cold": .cool, "icy": .cool, "mono": .mono, "bw": .mono,
+    ]
+    private static let times: [(String, String, Set<Int>)] = [
+        ("golden hour", "golden hour", [6, 7, 17, 18, 19, 20]), ("sunrise", "sunrise", [5, 6, 7]), ("dawn", "dawn", [4, 5, 6, 7]), ("sunset", "sunset", [17, 18, 19, 20, 21]), ("dusk", "dusk", [18, 19, 20, 21]),
+        ("morning", "morning", [5, 6, 7, 8, 9, 10, 11]), ("afternoon", "afternoon", [12, 13, 14, 15, 16, 17]), ("evening", "evening", [17, 18, 19, 20, 21, 22]), ("night", "night", [20, 21, 22, 23, 0, 1, 2, 3, 4]), ("nights", "night", [20, 21, 22, 23, 0, 1, 2, 3, 4]),
+    ]
+    private static let seasons: [(name: String, months: Set<Int>)] = [("spring", [3, 4, 5]), ("summer", [6, 7, 8]), ("fall", [9, 10, 11]), ("autumn", [9, 10, 11]), ("winter", [12, 1, 2])]
+    private static let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+    static let people: Set<String> = ["people", "person", "portrait", "portraits", "selfie", "selfies", "friends", "family", "faces", "face", "me", "us"]
+    private static let filler: Set<String> = [
+        "the", "and", "with", "from", "for", "that", "this", "some", "photo", "photos", "picture", "pictures", "pics", "shots", "shot", "images", "image", "set", "vibe", "vibes", "vibey", "feel", "feeling", "look", "looks", "looking", "aesthetic", "mood",
+        "style", "tone", "tones", "toned", "color", "colors", "colour", "colours", "like", "want", "give", "make", "post", "carousel", "instagram", "where", "when", "are", "have", "has", "very", "really", "kind", "type", "lots", "all", "only", "just", "not", "nice", "good", "best", "cool-looking",
+        "last", "hour", "time", "taken", "please", "something", "mostly", "high", "low", "but", "into", "over", "about", "around", "near", "one", "two", "any", "more",
+    ]
+}
