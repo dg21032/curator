@@ -96,7 +96,7 @@ struct WalkthroughView: View {
             }
             .padding(18).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 4))
-        case .plan: grid(9, columns: 3, aspect: 0.9) { i in
+        case .plan: grid(6, columns: 3) { i in
             if i < 3 { Text(i == 2 ? "Next" : "Planned").font(.caption2.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.6)).padding(6).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading) }
         }
         }
