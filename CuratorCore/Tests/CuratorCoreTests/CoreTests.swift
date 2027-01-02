@@ -662,7 +662,7 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(p.isSettled(now.addingTimeInterval(day))); XCTAssertFalse(p.isSettled(now.addingTimeInterval(15 * day)))
         p.triedReading = PhotoTraits.reading - 1
         XCTAssertFalse(p.isSettled(now), "A new version may do better")
-        p.topic = subject(2)
+        p.topic = ContentPrint(subject(2))
         XCTAssertTrue(p.isSettled(now.addingTimeInterval(400 * day)))
         // Going into an album changes the date and not the picture.
         XCTAssertFalse(p.needsLook(changed: now.addingTimeInterval(day), isAdjusted: false))

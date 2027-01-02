@@ -18,10 +18,12 @@ enum Kit {
 extension View {
     /// Small capitals like the markings on equipment. VoiceOver still reads normal words.
     func marking(_ color: Color = Kit.steel) -> some View {
-        font(Kit.text(11, .caption2, medium: true)).tracking(0.7).textCase(.uppercase).foregroundStyle(color)
+        font(Kit.text(12, .caption, medium: true)).tracking(0.5).textCase(.uppercase).foregroundStyle(color)
     }
     /// Whole sentences, which are hard to read in capitals.
     func hint(_ color: Color = Kit.steel) -> some View { font(Kit.text(13, .footnote)).foregroundStyle(color) }
+    /// Words that can be tapped.
+    func link(_ color: Color = Kit.bone) -> some View { font(Kit.text(15, .subheadline, medium: true)).foregroundStyle(color).lineLimit(1).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
     /// The same, for numbers that change.
     func readout(_ color: Color = Kit.bone) -> some View {
         font(.system(.caption, design: .monospaced).weight(.medium)).monospacedDigit().foregroundStyle(color)
@@ -73,6 +75,8 @@ struct Ruler: View {
                 Spacer()
                 Text(number == 0 ? "0" : number > 0 ? "+\(number)" : "\(number)").readout(value == 0 ? Kit.steel : Kit.signal)
             }
+            HStack(spacing: 4) {
+            nudge("minus", -0.05)
             GeometryReader { space in
                 let w = space.size.width
                 ZStack(alignment: .topLeading) {
@@ -96,16 +100,29 @@ struct Ruler: View {
                 .onChange(of: isTouching) { _, on in if !on { Task { @MainActor in try? await Task.sleep(for: .seconds(0.1)); if !isTouching { finish() } } } }
             }
             .frame(height: 36)
+            .accessibilityElement()
+            .accessibilityLabel(name)
+            .accessibilityValue("\(number)")
+            .accessibilityAdjustableAction { step($0 == .increment ? 0.05 : -0.05) }
+            .accessibilityIdentifier("ruler-\(id)")
+            nudge("plus", 0.05)
+            }
         }
         .sensoryFeedback(.selection, trigger: value == 0)
-        .accessibilityElement()
-        .accessibilityLabel(name)
-        .accessibilityValue("\(number)")
-        .accessibilityAdjustableAction { way in
-            value = min(max(value + (way == .increment ? 0.05 : -0.05), range.lowerBound), range.upperBound)
-            ended()
-        }
-        .accessibilityIdentifier("ruler-\(id)")
+    }
+
+    private func step(_ by: Float) {
+        value = min(max(value + by, range.lowerBound), range.upperBound)
+        ended()
+    }
+
+    /// For small steps, and for anyone who'd rather not drag. Holding one keeps going.
+    private func nudge(_ symbol: String, _ by: Float) -> some View {
+        Button { step(by) } label: { Image(systemName: symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(Kit.bone).frame(width: 40, height: 44).contentShape(.rect) }
+            .buttonStyle(.plain)
+            .buttonRepeatBehavior(.enabled)
+            .disabled(by < 0 ? value <= range.lowerBound : value >= range.upperBound)
+            .accessibilityHidden(true) // the ruler itself goes up and down
     }
 }
 

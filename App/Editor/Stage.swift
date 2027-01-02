@@ -16,6 +16,11 @@ struct Stage: View {
     @State private var start: Framing?
     @State private var scale = 1.0
     @State private var drag = CGSize.zero
+    /// Looking closer, which changes nothing in the set.
+    @State private var zoom = 1.0
+    @State private var base = 1.0
+    @State private var pan = CGSize.zero
+    @State private var held = CGSize.zero
 
     private var isCropping: Bool { state.tool == .crop && set.format != .original }
     private var framing: Framing { live ?? model.framing(for: id, in: set) }
@@ -45,17 +50,26 @@ struct Stage: View {
                         }
                         .frame(width: w, height: h).clipped()
                         .overlay { if isCropping { Thirds(isStrong: live != nil) } }
+                        .scaleEffect(zoom).offset(pan)
                         .offset(x: corner.x, y: corner.y)
                         .allowsHitTesting(false)
                 }
             .clipped()
             .contentShape(.rect)
-            .gesture(move(CGSize(width: w, height: h), aspect: whole.width / whole.height))
-            .onLongPressGesture(minimumDuration: 60, maximumDistance: 8) {} onPressingChanged: { if state.tool == .style { state.isComparing = $0 } }
+            .gesture(move(CGSize(width: w, height: h), aspect: whole.width / whole.height), including: isCropping ? .all : .subviews)
+            .gesture(DragGesture(minimumDistance: 4).onChanged { slide($0.translation, CGSize(width: w, height: h)) }.onEnded { _ in held = pan }, including: !isCropping && zoom > 1 ? .all : .subviews)
+            .simultaneousGesture(MagnifyGesture().onChanged { zoom = min(max(base * $0.magnification, 0.7), 5) }.onEnded { _ in settle(CGSize(width: w, height: h)) }, including: isCropping ? .subviews : .all)
+            .onTapGesture(count: 2) {
+                guard !isCropping else { return }
+                withAnimation(.snappy) { zoom = zoom > 1 ? 1 : 2.5; base = zoom; pan = .zero; held = .zero }
+                if state.selected == id || state.selected == nil { state.isZoomed = zoom > 1 }
+            }
         }
+        .onChange(of: state.selected) { if state.selected != id { zoom = 1; base = 1; pan = .zero; held = .zero } }
+        .onChange(of: state.isZoomed) { _, on in if !on { zoom = 1; base = 1; pan = .zero; held = .zero } }
         .task(id: id) {
             live = nil; start = nil; image = nil
-            let found = await Library.picture(id, side: 1300)
+            let found = await Library.picture(id, side: 1800)
             if !Task.isCancelled { image = found }
         }
         .onChange(of: styling) { _, new in styler.show(image, new) }
@@ -79,6 +93,23 @@ struct Stage: View {
         }
     }
 
+    private func slide(_ by: CGSize, _ size: CGSize) {
+        let x = size.width * (zoom - 1) / 2, y = size.height * (zoom - 1) / 2
+        pan = CGSize(width: min(max(held.width + by.width, -x), x), height: min(max(held.height + by.height, -y), y))
+    }
+
+    /// Pinching smaller goes back to all photos, as in other photo apps.
+    private func settle(_ size: CGSize) {
+        if zoom < 0.85, state.tool != .crop { state.close(); zoom = 1; base = 1; return }
+        withAnimation(.snappy) {
+            zoom = max(zoom, 1)
+            base = zoom
+            if zoom < 1.05 { zoom = 1; base = 1; pan = .zero } else { slide(.zero, size) }
+            held = pan
+        }
+        state.isZoomed = zoom > 1
+    }
+
     private func reset() { start = nil; live = nil; scale = 1; drag = .zero }
 
     private func move(_ size: CGSize, aspect: Double) -> some Gesture {
@@ -88,12 +119,8 @@ struct Stage: View {
             drag = both.first?.translation ?? drag
             scale = both.second.map { Double($0.magnification) } ?? scale
             live = start?.moved(dx: drag.width / max(size.width, 1), dy: drag.height / max(size.height, 1), zoom: scale, in: set.format, aspect: aspect)
-        }.onEnded { both in
-            if isCropping {
-                if let live { keep(live) }
-            } else if let way = both.first?.translation.width, abs(way) > 36 {
-                step(way < 0 ? 1 : -1)
-            }
+        }.onEnded { _ in
+            if let live { keep(live) }
             reset()
         }
     }
@@ -141,7 +168,7 @@ struct Filmstrip: View {
                     ForEach(Array(set.photos.enumerated()), id: \.element) { i, id in
                         Button { state.selected = id } label: {
                             Photo(id: id, format: set.format == .original ? .portrait : set.format, side: 200, styling: model.styling(for: id, in: set), framing: model.framing(for: id, in: set))
-                                .frame(width: 44, height: 55).clipped()
+                                .frame(width: 52, height: 65).clipped()
                                 .opacity(id == current ? 1 : 0.55)
                                 .overlay(alignment: .bottom) { if id == current { Rectangle().fill(Kit.signal).frame(height: 3) } }
                                 .contentShape(.rect)
@@ -155,7 +182,7 @@ struct Filmstrip: View {
                 .padding(.horizontal, 16)
             }
             .scrollIndicators(.hidden)
-            .frame(height: 55)
+            .frame(height: 65)
             .clipped() // or it runs under iPhone Duo's side bar
             .onChange(of: current, initial: true) { _, now in if let now { withAnimation { page.scrollTo(now, anchor: .center) } } }
         }

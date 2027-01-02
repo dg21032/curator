@@ -10,11 +10,64 @@ final class EditorState {
     enum Tool: String, CaseIterable, Identifiable {
         case arrange, crop, style, sound
         var id: String { rawValue }
+        var symbol: String {
+            switch self {
+            case .arrange: "square.grid.2x2"
+            case .crop: "crop"
+            case .style: "camera.filters"
+            case .sound: "music.note"
+            }
+        }
     }
 
     var tool = Tool.arrange
-    /// While styling: the whole set, or one photo up close.
-    var showsAll = true
+    /// One photo up close, or all of them.
+    var isOpen = false
+    var isZoomed = false
+    /// Tapping chooses photos, for doing something with several.
+    var isSelecting = false
+    var picks: Set<String> = []
+    /// The photos that also fit are showing.
+    var isAdding = false
+    /// The next tap says whose look to copy.
+    var isChoosingSource = false
+
+    func open(_ id: String) {
+        selected = id
+        isZoomed = false
+        isAdding = false
+        withAnimation(.snappy(duration: 0.25)) { isOpen = true }
+    }
+    func close() {
+        isZoomed = false
+        isAdding = false
+        withAnimation(.snappy(duration: 0.25)) { isOpen = false }
+    }
+
+    /// The photos a style change is for. Nil for all of them.
+    func scope(_ set: PhotoSet) -> [String]? {
+        if isOpen { return (selected.flatMap { set.photos.contains($0) ? $0 : nil } ?? set.photos.first).map { [$0] } }
+        let some = set.photos.filter(picks.contains)
+        return some.isEmpty || some.count == set.photos.count ? nil : some
+    }
+    func look(_ set: PhotoSet) -> Look { scope(set)?.first.map(set.style(of:)) ?? set.style }
+    func apply(_ look: Look, to set: inout PhotoSet) {
+        guard let some = scope(set) else { set.style = look; return }
+        var looks = set.looks ?? [:]
+        for id in some { looks[id] = look }
+        set.looks = looks
+    }
+
+    func remove(_ ids: [String], from set: PhotoSet, _ edit: ((inout PhotoSet) -> Void) -> Void) {
+        guard set.photos.count - ids.count >= SetBuilder.smallest else { say("A set needs at least \(SetBuilder.smallest) photos"); return }
+        let at = ids.first.flatMap { set.photos.firstIndex(of: $0) } ?? 0, rest = set.photos.filter { !ids.contains($0) }
+        withAnimation(.snappy) {
+            edit { $0.photos = rest }
+            if isOpen { selected = rest[min(at, rest.count - 1)] }
+            picks.subtract(ids)
+        }
+        say(ids.count == 1 ? "Removed. Undo brings it back." : "Removed \(ids.count). Undo brings them back.")
+    }
     var selected: String?
     var isComparing = false
     /// The look while a ruler is moving. It becomes the set's own when the finger leaves.
@@ -44,7 +97,10 @@ final class EditorState {
 
     init() {
         #if DEBUG
-        if let name = UserDefaults.standard.string(forKey: "mode"), let tool = Tool(rawValue: name) { self.tool = tool }
+        if let name = UserDefaults.standard.string(forKey: "mode") {
+            if let tool = Tool(rawValue: name) { self.tool = tool }
+            isOpen = name == "open"
+        }
         #endif
     }
 
@@ -112,7 +168,7 @@ final class EditorState {
         /// What moving it does, in a line.
         var detail: String {
             switch self {
-            case .match: "Gives the other photos the light and color of the marked one. Tap a photo to copy that one."
+            case .match: "Gives photos the light and color of one you choose."
             case .warmth: "Left is cooler, right is warmer."
             case .contrast: "Left is softer, right is punchier."
             case .fade: "Lifts the blacks, like a print that saw some sun."

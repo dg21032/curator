@@ -81,7 +81,7 @@ duo() { # folder for pictures
   fold orient landscape-left; sleep 3
   for s in set browse; do show $s; fold 100; sleep 3; snap "propped-$s"; fold open; sleep 1; done
   # The editor's other pages, open and propped up.
-  for m in crop style sound; do show set 8 -mode $m; snap "book-set-$m"; done
+  for m in open crop style sound; do show set 8 -mode $m; snap "book-set-$m"; done
   fold orient landscape-left; show set 8 -mode style; fold 100; sleep 3; snap "propped-set-style"; fold open; fold orient portrait; sleep 2
   # Every page through opening and closing, without starting again. A page that measured wide must not stay wide.
   fold orient portrait; sleep 2

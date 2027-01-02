@@ -76,6 +76,9 @@ final class CuratorUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: moved).firstMatch.label.hasPrefix("Photo 1 of"), "Undo didn't put it back")
         // Another photo that fits, by dragging it in.
+        let add = app.buttons["addPhotos"]
+        need(add, "the button to add photos")
+        add.tap()
         let spare = app.descendants(matching: .any).matching(identifier: "spare").firstMatch
         if spare.waitForExistence(timeout: 20) {
             shot("4-spares", after: 2)
@@ -83,8 +86,34 @@ final class CuratorUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             XCTAssertEqual(number(), count + 1, "The photo wasn't added")
         }
-        app.buttons["tool-crop"].tap()
+        app.buttons["closeTray"].tap()
+        // A tap opens a photo, and buttons do what dragging does.
+        tiles.element(boundBy: 0).tap()
         let stage = app.descendants(matching: .any).matching(identifier: "stage").firstMatch
+        need(stage, "the photo up close")
+        shot("4-open", after: 3)
+        app.buttons["action-Later"].tap()
+        need(app.staticTexts["2 of \(number() > 0 ? number() : count + 1)"].exists ? app.staticTexts.firstMatch : app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 of'")).firstMatch, "the photo in second place")
+        app.buttons["action-Swap"].tap()
+        shot("4-swap", after: 2)
+        app.buttons["closeTray"].tap()
+        app.buttons["allPhotos"].tap()
+        // Several at once.
+        need(app.buttons["select"], "the Select button")
+        let before = number()
+        app.buttons["select"].tap()
+        tiles.element(boundBy: 0).tap()
+        tiles.element(boundBy: 2).tap()
+        need(app.staticTexts["2 chosen"], "two chosen photos")
+        shot("4-select")
+        app.buttons["action-Remove"].tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(number(), before - 2, "They weren't removed together")
+        app.buttons["selectDone"].tap()
+        app.buttons["undo"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(number(), before, "Undo didn't bring them back")
+        app.buttons["tool-crop"].tap()
         need(stage, "the photo to crop")
         Thread.sleep(forTimeInterval: 2)
         stage.pinch(withScale: 1.8, velocity: 1)
@@ -100,12 +129,17 @@ final class CuratorUITests: XCTestCase {
         ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.7)))
         ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.7)))
         XCTAssertEqual(ruler.value as? String, "100", "The ruler didn't move")
-        tiles.element(boundBy: 0).tap()
+        app.buttons["chooseSource"].tap()
+        tiles.element(boundBy: 1).tap()
         shot("5-style-copied", after: 3)
-        let one = app.buttons.matching(identifier: "one").firstMatch
-        need(one, "the button for one photo")
-        one.tap()
+        // One photo with a style of its own.
+        tiles.element(boundBy: 2).tap()
+        need(stage, "the photo to style")
+        app.buttons["look-Mono"].tap()
+        need(app.buttons["sameAsRest"], "the way back to the shared style")
         shot("5-style-one", after: 3)
+        app.buttons["allPhotos"].tap()
+        shot("5-style-mixed", after: 2)
         app.buttons["tool-sound"].tap()
         shot("6-songs", after: 5)
         app.buttons["export"].firstMatch.tap()

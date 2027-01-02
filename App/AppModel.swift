@@ -22,6 +22,8 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     var caption: String?
     /// Nil in sets from before there was more than `matchEdit`.
     var look: Look?
+    /// Photos with a style of their own.
+    var looks: [String: Look]?
     /// Crops that were moved by hand.
     var frames: [String: Framing]?
     /// The photo the others take their look from. The first one until somebody chooses.
@@ -32,6 +34,8 @@ struct PhotoSet: Codable, Identifiable, Hashable {
         get { look ?? Look() } // `matchEdit` from older versions did next to nothing, so it's left out
         set { look = newValue }
     }
+    func style(of photo: String) -> Look { looks?[photo] ?? style }
+    var copiesLook: Bool { photos.contains { style(of: $0).match > 0 } }
 }
 
 /// What's kept between launches, apart from the measurements.
@@ -501,7 +505,7 @@ final class AppModel {
     func neverSuggest(_ photo: String) { saved.never.insert(photo); save() }
 
     func styling(for photo: String, in set: PhotoSet, includingMatch: Bool = true) -> Styling {
-        let look = set.style
+        let look = set.style(of: photo)
         guard includingMatch, look.match > 0, let leader = set.leader, leader != photo, let own = traits[photo], let goal = traits[leader] else { return Styling(shift: nil, look: look) }
         return Styling(shift: GradeShift(from: own.grade, to: goal.grade, strength: look.match), look: look)
     }

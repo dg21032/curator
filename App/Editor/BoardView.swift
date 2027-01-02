@@ -14,6 +14,8 @@ struct BoardView: View {
     /// Only for looking, while styling.
     var isFixed = false
     @GestureState private var isTouching = false
+    /// While a finger slides over photos to choose them: whether it adds or takes away.
+    @State private var sliding: Bool?
     private let gap: CGFloat = 6
 
     var body: some View {
@@ -34,6 +36,12 @@ struct BoardView: View {
                         .opacity(isHeld ? 0.001 : 1) // the one under the finger is drawn above everything
                         .offset(x: left + CGFloat((slot ?? 0) % fit.columns) * (wide + gap), y: top + CGFloat((slot ?? 0) / fit.columns) * (tall + gap))
                         .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("editor")).updating($isTouching) { _, on, _ in on = true }.onChanged { drag in
+                            if state.isSelecting {
+                                let at = Board.slot(x: drag.location.x - frame.minX - left, y: drag.location.y - frame.minY - top, count: set.photos.count, columns: fit.columns, width: fit.width, height: fit.height, gap: gap)
+                                if sliding == nil { sliding = !state.picks.contains(id); choose(id) }
+                                if set.photos.indices.contains(at) { choose(set.photos[at]) }
+                                return
+                            }
                             if state.drag == nil {
                                 let origin = CGPoint(x: frame.minX + left + CGFloat((slot ?? 0) % fit.columns) * (wide + gap) + wide / 2, y: frame.minY + top + CGFloat((slot ?? 0) / fit.columns) * (tall + gap) + tall / 2)
                                 state.drag = .init(id: id, isSpare: false, location: drag.location, grip: CGSize(width: origin.x - drag.startLocation.x, height: origin.y - drag.startLocation.y), size: CGSize(width: wide, height: tall), slot: slot)
@@ -43,11 +51,8 @@ struct BoardView: View {
                             state.drag?.location = drag.location
                             let now = target(drag.location, left: left, top: top, fit: fit)
                             if now != state.drag?.slot { withAnimation(.snappy(duration: 0.22)) { state.drag?.slot = now } }
-                        }.onEnded { _ in drop() }, including: isFixed ? .none : .all)
-                        .onTapGesture {
-                            state.selected = state.selected == id && !isFixed ? nil : id
-                            if isFixed, isMarking, set.leader != id { edit { $0.lead = id } }
-                        }
+                        }.onEnded { _ in sliding = nil; drop() }, including: isFixed ? .none : .all)
+                        .onTapGesture { tap(id) }
                         .accessibilityAction(named: "Move earlier") { move(id, by: -1) }
                         .accessibilityAction(named: "Move later") { move(id, by: 1) }
                         .accessibilityAction(named: "Take out") { takeOut(id) }
@@ -65,7 +70,24 @@ struct BoardView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: state.drag == nil)
     }
 
-    private var isMarking: Bool { self.state.tool == .style && (self.state.adjustment == .match || self.set.style.match > 0) }
+    private func choose(_ id: String) { if sliding == true { state.picks.insert(id) } else { state.picks.remove(id) } }
+
+    private func tap(_ id: String) {
+        if state.isSelecting {
+            if state.picks.contains(id) { state.picks.remove(id) } else { state.picks.insert(id) }
+        } else if state.isChoosingSource {
+            state.isChoosingSource = false
+            edit { $0.lead = id }
+            state.say("Copying photo \((set.photos.firstIndex(of: id) ?? 0) + 1)")
+        } else if state.tool != .sound {
+            state.open(id)
+        }
+    }
+
+    /// Photos a style change leaves alone.
+    private func isAside(_ id: String) -> Bool { self.state.tool == .style && !self.state.isChoosingSource && !(self.state.scope(self.set)?.contains(id) ?? true) }
+
+    private var isMarking: Bool { self.state.tool == .style && self.set.copiesLook }
 
     private func tile(_ id: String, number: Int) -> some View {
         Photo(id: id, format: set.format, side: 420, styling: state.isComparing ? nil : model.styling(for: id, in: set), framing: model.framing(for: id, in: set))
@@ -73,18 +95,28 @@ struct BoardView: View {
                 Text(String(format: "%02d", number)).readout(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.7))
             }
             .overlay(alignment: .bottom) {
-                if isFixed, set.leader == id, isMarking { Text(set.style.match > 0 ? "Copied" : "Copy this").marking(.black).lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 18).background(Kit.signal) }
+                if isFixed, set.leader == id, isMarking { Text("Copied").marking(.black).lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 3).frame(maxWidth: .infinity, minHeight: 18).background(Kit.signal) }
             }
-            .overlay { Rectangle().strokeBorder(Kit.signal, lineWidth: isFixed ? (isMarking && set.leader == id ? 2 : 0) : state.selected == id ? 2 : 0) }
+            .overlay(alignment: .topTrailing) {
+                if state.isSelecting {
+                    Image(systemName: state.picks.contains(id) ? "checkmark.circle.fill" : "circle").font(.system(size: 24)).symbolRenderingMode(.palette)
+                        .foregroundStyle(state.picks.contains(id) ? .black : .white, state.picks.contains(id) ? Kit.signal : .black.opacity(0.3)).shadow(color: .black.opacity(0.5), radius: 2).padding(6)
+                } else if set.looks?[id] != nil, isFixed {
+                    Image(systemName: "camera.filters").font(.system(size: 12)).foregroundStyle(.white).padding(5).background(.black.opacity(0.7))
+                }
+            }
+            .opacity(isAside(id) ? 0.35 : 1)
+            .overlay { Rectangle().strokeBorder(Kit.signal, lineWidth: state.isSelecting ? (state.picks.contains(id) ? 3 : 0) : isMarking && set.leader == id ? 2 : 0) }
             .contentShape(.rect)
             .accessibilityLabel("Photo \(number) of \(set.photos.count)")
-            .accessibilityValue(isFixed && isMarking && set.leader == id ? "Its look is copied" : "")
-            .accessibilityAddTraits(state.selected == id ? [.isButton, .isSelected] : .isButton)
+            .accessibilityValue(isMarking && set.leader == id ? "Its look is copied" : "")
+            .accessibilityHint(state.isSelecting ? "Chooses it" : state.isChoosingSource ? "Copies its look" : state.tool == .sound ? "" : "Opens it")
+            .accessibilityAddTraits(state.isSelecting && state.picks.contains(id) ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier("tile-" + id.prefix(8))
     }
 
     private func target(_ at: CGPoint, left: CGFloat, top: CGFloat, fit: (columns: Int, width: Double, height: Double)) -> Int? {
-        // Only letting go among the other photos takes it out. Anywhere else, it goes to the nearest place.
+        // Only letting go below the board takes it out. Anywhere else, it goes to the nearest place.
         if state.tray.contains(at) { return nil }
         return Board.slot(x: at.x - frame.minX - left, y: at.y - frame.minY - top, count: set.photos.count, columns: fit.columns, width: fit.width, height: fit.height, gap: gap)
     }
@@ -95,7 +127,6 @@ struct BoardView: View {
             let order = state.shown(set.photos)
             state.drag = nil
             if order != set.photos, order.count >= SetBuilder.smallest { edit { $0.photos = order } }
-            if !order.contains(drag.id) { state.selected = nil }
         }
     }
 
@@ -123,6 +154,8 @@ struct SparesView: View {
     /// How many fit in a row, and how many rows.
     var columns = 5
     var rows = 1
+    /// Nil when they're always there.
+    var close: (() -> Void)?
 
     private var isLeaving: Bool { state.drag.map { !$0.isSpare && $0.slot == nil } ?? false }
     private var canLeave: Bool { self.set.photos.count > SetBuilder.smallest }
@@ -136,22 +169,23 @@ struct SparesView: View {
     private var hint: String {
         if isLeaving { return canLeave ? "Let go to take it out" : "A set needs \(SetBuilder.smallest) photos" }
         if free.isEmpty { return state.isLooking ? "Looking for more" : "No others match closely enough" }
-        if let selected = state.selected, let i = set.photos.firstIndex(of: selected) { return "Tap one to swap it with \(String(format: "%02d", i + 1))" }
-        return set.photos.count < 20 ? "Tap or drag to add" : "20 is the most. Select a photo to swap it"
+        if state.isOpen { return "Tap one to swap it in" }
+        return set.photos.count < 20 ? "Tap or drag to add" : "20 is the most. Open a photo to swap it"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Also fits").marking(Kit.bone)
+                Text("Also fits").font(Kit.text(15, .subheadline, medium: true)).foregroundStyle(Kit.bone)
                 Text(hint).hint(isLeaving ? Kit.alert : Kit.steel).lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("hint")
                 Spacer(minLength: 4)
-                if free.count > size { Button { withAnimation(.snappy) { state.page += 1 } } label: { Text("More").marking(Kit.bone).frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect) } }
+                if free.count > size { Button { withAnimation(.snappy) { state.page += 1 } } label: { Text("More").link() } }
                 PhotosPicker(selection: $picked, maxSelectionCount: max(1, 20 - set.photos.count), selectionBehavior: .ordered, matching: .images, photoLibrary: .shared()) {
                     Image(systemName: "plus").foregroundStyle(Kit.bone).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .disabled(set.photos.count >= 20)
                 .accessibilityLabel("Add from Photos")
+                if let close { Button(action: close) { Text("Done").link() }.accessibilityIdentifier("closeTray") }
             }
             .frame(minHeight: 44)
             .onChange(of: picked) { _, new in add(new.compactMap(\.itemIdentifier)) }
@@ -215,8 +249,9 @@ struct SparesView: View {
 
     private func swap(_ id: String) {
         withAnimation(.snappy) {
-            if let selected = state.selected, set.photos.contains(selected) {
+            if state.isOpen, let selected = state.selected, set.photos.contains(selected) {
                 edit { set in
+                    set.looks?[selected] = nil
                     if let i = set.photos.firstIndex(of: selected) { set.photos[i] = id }
                     if set.lead == selected { set.lead = id }
                 }

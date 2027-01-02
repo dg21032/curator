@@ -33,7 +33,7 @@ struct EditorView: View {
     private func shown(_ set: PhotoSet) -> PhotoSet {
         guard let live = state.live else { return set }
         var set = set
-        set.style = live
+        state.apply(live, to: &set)
         return set
     }
 
@@ -80,7 +80,7 @@ struct EditorView: View {
         .task(id: Set(set.photos)) { await state.findSpares(set, model) }
         .onChange(of: room) { state.drag = nil; state.live = nil }
         .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
-        .onChange(of: state.tool) { state.isComparing = false; if let look = state.live { state.live = nil; edit { $0.style = look } }; if state.tool != .sound { state.songs.stop() } }
+        .onChange(of: state.tool) { state.isComparing = false; if let look = state.live { state.live = nil; edit { state.apply(look, to: &$0) } }; state.isSelecting = false; state.isChoosingSource = false; state.isAdding = false; state.isZoomed = false; if state.tool != .style { state.picks = [] }; if state.tool != .sound { state.songs.stop() } }
         .onDisappear { state.songs.stop() }
         .sheet(item: $around) { MakeSetView(seeds: $0.ids, lens: $0.lens) }
         .sheet(item: $sharing) { ShareSheet(files: $0.files) { model.exported(id) } }
@@ -115,53 +115,46 @@ struct EditorView: View {
             line(set).padding(.horizontal, 16).frame(height: 44)
             Group {
                 switch state.tool {
-                case .arrange: BoardView(set: set, state: state, edit: edit, frame: $board)
+                case .crop: if let now = current(set) { Stage(set: set, id: now, state: state, edit: edit) }
                 case .sound: BoardView(set: set, state: state, edit: edit, frame: .constant(.zero), isFixed: true)
-                case .style where state.showsAll: BoardView(set: set, state: state, edit: edit, frame: .constant(.zero), isFixed: true)
-                default: if let now = current(set) { Stage(set: set, id: now, state: state, edit: edit) }
+                case .arrange, .style:
+                    if state.isOpen { Pager(set: set, state: state, edit: edit).transition(.opacity) }
+                    else { BoardView(set: set, state: state, edit: edit, frame: $board, isFixed: state.tool == .style).transition(.opacity) }
                 }
             }
-            .padding(.horizontal, state.tool == .arrange || state.tool == .sound || (state.tool == .style && state.showsAll) ? 16 : 0)
+            .padding(.horizontal, state.tool == .crop || (state.isOpen && state.tool != .sound) ? 0 : 12)
             .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder
     private func line(_ set: PhotoSet) -> some View {
-        HStack(spacing: 4) {
-            switch state.tool {
-            case .arrange:
-                if let selected = state.selected, let i = set.photos.firstIndex(of: selected) {
-                    Text(String(format: "%02d", i + 1)).readout(Kit.signal)
-                    Spacer()
-                    small("Crop") { state.tool = .crop }
-                    small("Make first") { withAnimation(.snappy) { edit { $0.photos = Board.moved($0.photos, selected, to: 0) } } }.disabled(i == 0)
-                    small("Take out", Kit.alert) { if set.photos.count > SetBuilder.smallest { takeOut(selected) } else { state.say("A set needs \(SetBuilder.smallest) photos") } }
-                    Menu {
-                        Button("Make a set around it", systemImage: "square.stack") { around = Around(ids: [selected]) }
-                        if set.photos.count > SetBuilder.smallest { Button("Never suggest it", systemImage: "hand.raised", role: .destructive) { model.neverSuggest(selected); takeOut(selected) } }
-                    } label: { Image(systemName: "ellipsis").frame(width: 36, height: 44).contentShape(.rect) }
-                    .accessibilityLabel("More for this photo")
-                } else {
-                    Text("\(set.photos.count) photos").readout()
-                    Spacer()
-                    Text(set.wish.map { "Found for “\($0)”" } ?? Words.reason(set.match, lens: set.lens)).marking().lineLimit(1).minimumScaleFactor(0.7)
-                }
-            default:
-                let i = current(set).flatMap { set.photos.firstIndex(of: $0) } ?? 0
-                if state.tool == .sound || (state.tool == .style && state.showsAll) { Text("\(set.photos.count) photos").readout() } else { Text("\(String(format: "%02d", i + 1)) / \(String(format: "%02d", set.photos.count))").readout() }
+        let i = current(set).flatMap { set.photos.firstIndex(of: $0) } ?? 0, isOpen = state.isOpen && (state.tool == .arrange || state.tool == .style)
+        return HStack(spacing: 14) {
+            if isOpen {
+                Button { state.close() } label: { Label("All photos", systemImage: "square.grid.2x2").link() }.accessibilityIdentifier("allPhotos")
                 Spacer()
-                if state.tool == .style {
-                    small(state.isComparing ? "Showing original" : "Show original", state.isComparing ? Kit.signal : Kit.bone) { state.isComparing.toggle() }.accessibilityAddTraits(state.isComparing ? .isSelected : [])
-                    small(state.showsAll ? "One" : "All") { state.showsAll.toggle() }.accessibilityLabel(state.showsAll ? "Show one photo" : "Show all photos").accessibilityIdentifier("one")
-                }
+                Text("\(i + 1) of \(set.photos.count)").font(Kit.text(15, .subheadline)).monospacedDigit().foregroundStyle(Kit.steel)
+            } else if state.isSelecting {
+                Text(state.picks.isEmpty ? "Tap photos, or slide across them" : "\(state.picks.count) chosen").font(Kit.text(15, .subheadline)).foregroundStyle(Kit.bone).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Button { state.picks = state.picks.count == set.photos.count ? [] : Set(set.photos) } label: { Text(state.picks.count == set.photos.count ? "None" : "All").link() }
+                Button { state.isSelecting = false; state.picks = [] } label: { Text("Done").link(Kit.signal) }.accessibilityIdentifier("selectDone")
+            } else if state.tool == .crop {
+                Text("\(i + 1) of \(set.photos.count)").font(Kit.text(15, .subheadline)).monospacedDigit().foregroundStyle(Kit.steel)
+                Spacer()
+            } else {
+                Text(state.isChoosingSource ? "Tap the photo to copy" : "\(set.photos.count) photos").font(Kit.text(15, .subheadline)).foregroundStyle(state.isChoosingSource ? Kit.signal : Kit.steel).lineLimit(1)
+                Spacer(minLength: 0)
+                if state.isChoosingSource { Button { state.isChoosingSource = false } label: { Text("Cancel").link() } }
+                else if state.tool == .arrange { Button { state.isSelecting = true; state.isAdding = false } label: { Text("Select").link() }.accessibilityIdentifier("select") }
+            }
+            if state.tool == .style, !state.isChoosingSource {
+                Button { state.isComparing.toggle() } label: { Text(state.isComparing ? "Showing original" : "Show original").link(state.isComparing ? Kit.signal : Kit.bone) }.accessibilityAddTraits(state.isComparing ? .isSelected : [])
             }
         }
-    }
-
-    private func small(_ title: String, _ color: Color = Kit.bone, run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(title).marking(color).lineLimit(1).padding(.horizontal, 8).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
     private func sort(_ done: String, by order: ([PhotoTraits]) -> [PhotoTraits]) {
@@ -171,11 +164,6 @@ struct EditorView: View {
         if new.photos == now.photos { state.say(done) } else { withAnimation(.snappy) { edit { $0.photos = new.photos } } }
     }
 
-    private func takeOut(_ photo: String) {
-        state.selected = nil
-        withAnimation(.snappy) { edit { $0.photos.removeAll { $0 == photo } } }
-    }
-
     // MARK: Controls
 
     /// Below the photos on a narrow page.
@@ -183,12 +171,12 @@ struct EditorView: View {
         VStack(spacing: 12) {
             Hairline()
             switch state.tool {
-            case .arrange: SparesView(set: set, state: state, edit: edit, board: board).padding(.horizontal, 16)
+            case .arrange: arranging(set)
             case .crop:
                 Filmstrip(set: set, state: state, current: current(set))
                 CropPanel(set: set, current: current(set), edit: edit).padding(.horizontal, 16)
             case .style:
-                if !state.showsAll { Filmstrip(set: set, state: state, current: current(set)) }
+                if state.isOpen { Filmstrip(set: set, state: state, current: current(set)) }
                 StylePanel(set: set, state: state, edit: edit, showsAll: false).padding(.horizontal, 16)
             case .sound: EmptyView()
             }
@@ -197,14 +185,47 @@ struct EditorView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("editor")) } action: { state.tray = $0 }
     }
 
+    @ViewBuilder
+    private func arranging(_ set: PhotoSet) -> some View {
+        if state.isAdding {
+            SparesView(set: set, state: state, edit: edit, board: board) { withAnimation(.snappy) { state.isAdding = false } }.padding(.horizontal, 16)
+        } else if let drag = state.drag, !drag.isSpare {
+            // The same height as the buttons it covers, so the board doesn't move under the finger.
+            let canLeave = set.photos.count > SetBuilder.smallest
+            Label(!canLeave ? "A set needs at least \(SetBuilder.smallest) photos" : drag.slot == nil ? "Let go to remove" : "Drop here to remove", systemImage: "trash")
+                .font(Kit.text(15, .subheadline, medium: true)).foregroundStyle(drag.slot == nil && canLeave ? .black : Kit.alert)
+                .frame(maxWidth: .infinity, minHeight: 60).background(drag.slot == nil && canLeave ? Kit.alert : Kit.raised).padding(.horizontal, 16)
+        } else if state.isSelecting {
+            SelectActions(set: set, state: state, edit: edit) { around = Around(ids: $0) }.padding(.horizontal, 8)
+        } else if state.isOpen, let now = current(set) {
+            Filmstrip(set: set, state: state, current: now)
+            PhotoActions(set: set, state: state, edit: edit, id: now) { around = Around(ids: $0) }.padding(.horizontal, 8)
+        } else {
+            HStack(spacing: 12) {
+                Text("Tap to open. Drag to reorder.").hint()
+                Spacer(minLength: 0)
+                Button { withAnimation(.snappy) { state.isAdding = true } } label: { Label("Add photos", systemImage: "plus") }.buttonStyle(KitButton()).accessibilityIdentifier("addPhotos")
+            }
+            .frame(minHeight: 60).padding(.horizontal, 16)
+        }
+    }
+
     /// Beside the photos on a wide one, or below the fold when the phone is propped up.
     private func side(_ set: PhotoSet) -> some View {
         GeometryReader { space in
             switch state.tool {
             case .arrange:
                 let columns = space.size.width > 520 ? 6 : 4
-                let tall = ((space.size.width - 32 - 6 * CGFloat(columns - 1)) / CGFloat(columns)) / 0.8 + 6
-                SparesView(set: set, state: state, edit: edit, board: board, columns: columns, rows: max(1, Int((space.size.height - 86) / tall))).padding(16)
+                let now = current(set), tall = ((space.size.width - 32 - 6 * CGFloat(columns - 1)) / CGFloat(columns)) / 0.8 + 6
+                VStack(spacing: 8) {
+                if state.isSelecting { SelectActions(set: set, state: state, edit: edit) { around = Around(ids: $0) }; Hairline() }
+                else if state.isOpen, let now {
+                    Filmstrip(set: set, state: state, current: now).padding(.top, 12)
+                    PhotoActions(set: set, state: state, edit: edit, id: now) { around = Around(ids: $0) }
+                    Hairline()
+                }
+                SparesView(set: set, state: state, edit: edit, board: board, columns: columns, rows: max(1, Int((space.size.height - 86 - (state.isOpen || state.isSelecting ? 150 : 0)) / tall))).padding(16)
+                }
             case .crop:
                 VStack(spacing: 20) {
                     CropPanel(set: set, current: current(set), edit: edit).padding(.horizontal, 16)
@@ -213,7 +234,7 @@ struct EditorView: View {
                 .padding(.vertical, 16)
             case .style: ScrollView {
                 VStack(spacing: 16) {
-                    if !state.showsAll { Filmstrip(set: set, state: state, current: current(set)) }
+                    if state.isOpen { Filmstrip(set: set, state: state, current: current(set)) }
                     StylePanel(set: set, state: state, edit: edit, showsAll: true).padding(.horizontal, 16)
                 }
                 .padding(.vertical, 16)
@@ -233,8 +254,12 @@ struct EditorView: View {
                 ForEach(EditorState.Tool.allCases) { tool in
                     let isOn = state.tool == tool
                     Button { withAnimation(.snappy(duration: 0.2)) { state.tool = tool } } label: {
-                        Text(tool.rawValue).marking(isOn ? Kit.bone : Kit.steel).lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: 120, minHeight: 52)
+                        VStack(spacing: 4) {
+                            Image(systemName: tool.symbol).font(.system(size: 18)).frame(height: 22)
+                            Text(tool.rawValue.capitalized).font(Kit.text(12, .caption)).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                            .foregroundStyle(isOn ? Kit.bone : Kit.steel)
+                            .frame(maxWidth: 120, minHeight: 58)
                             .overlay(alignment: .top) { if isOn { Rectangle().fill(Kit.signal).frame(height: 2) } }
                             .contentShape(.rect)
                     }
@@ -248,7 +273,7 @@ struct EditorView: View {
                     Button("Share", systemImage: "square.and.arrow.up") { start(set, .share) }
                 } label: {
                     Text(exported.map { "\($0) / \(set.photos.count)" } ?? "Export").font(Kit.text(13, .footnote, medium: true)).monospacedDigit().foregroundStyle(.black).lineLimit(1)
-                        .frame(width: 92, height: 40).background(Kit.bone).contentShape(.rect)
+                        .frame(width: 84, height: 44).background(Kit.bone).contentShape(.rect)
                 }
                 .disabled(exported != nil)
                 .padding(.leading, 8).padding(.trailing, 12)
@@ -283,7 +308,7 @@ struct EditorView: View {
     private func start(_ set: PhotoSet, _ way: Way) {
         gone = model.gone(from: set)
         guard gone.isEmpty else { return }
-        if !model.canExport(set) { model.paywall = .sets } else if set.style.match > 0, !pro.isPro { asking = way } else { run(set, way) }
+        if !model.canExport(set) { model.paywall = .sets } else if set.copiesLook, !pro.isPro { asking = way } else { run(set, way) }
     }
 
     private func run(_ set: PhotoSet, _ way: Way) {

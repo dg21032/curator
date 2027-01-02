@@ -33,6 +33,7 @@ struct Choices<Value: Hashable>: View {
 }
 
 struct CropPanel: View {
+    @Environment(AppModel.self) private var model
     let set: PhotoSet
     let current: String?
     let edit: Edit
@@ -42,13 +43,25 @@ struct CropPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(set.format == .original ? "Every photo keeps its own shape." : "This photo: drag to move, pinch to zoom.").hint()
+                Text(set.format == .original ? "Every photo keeps its own shape." : "Drag to move, pinch to zoom.").hint()
                 Spacer()
-                Button { edit { set in if let current { set.frames?[current] = nil } } } label: { Text("Reset").marking(isMoved ? Kit.bone : Kit.steel).frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect) }.disabled(!isMoved)
+                if set.format != .original {
+                    Button { zoom(0.8) } label: { Image(systemName: "minus.magnifyingglass").foregroundStyle(Kit.bone).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Zoom out")
+                    Button { zoom(1.25) } label: { Image(systemName: "plus.magnifyingglass").foregroundStyle(Kit.bone).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Zoom in")
+                }
+                Button { edit { set in if let current { set.frames?[current] = nil } } } label: { Text("Reset").link(isMoved ? Kit.bone : Kit.steel) }.disabled(!isMoved)
             }
-            Text("Shape of all photos").marking()
+            Text("Shape of all photos").hint()
             Choices(all: Format.allCases.map { ($0, $0.title) }, current: set.format) { new in if new != set.format { edit { $0.format = new } } }
         }
+    }
+}
+
+extension CropPanel {
+    private func zoom(_ by: Double) {
+        guard let current, let aspect = model.traits[current]?.aspect else { return }
+        let new = model.framing(for: current, in: set).moved(dx: 0, dy: 0, zoom: by, in: set.format, aspect: Double(aspect))
+        withAnimation(.snappy) { edit { $0.frames = ($0.frames ?? [:]).merging([current: new]) { $1 } } }
     }
 }
 
@@ -62,31 +75,56 @@ struct StylePanel: View {
     let showsAll: Bool
 
     private var leader: String { String(format: "%02d", (set.leader.flatMap { set.photos.firstIndex(of: $0) } ?? 0) + 1) }
-    private var isLeading: Bool { (state.selected.flatMap { set.photos.contains($0) ? $0 : nil } ?? set.photos.first) == set.leader }
+    private var look: Look { state.look(set) }
+    private var scope: [String]? { state.scope(set) }
+    private var isLeading: Bool { scope == set.leader.map { [$0] } }
+    private var ownCount: Int { self.set.photos.count { self.set.looks?[$0] != nil } }
+
+    /// Who the changes below are for, and the way back.
+    @ViewBuilder
+    private var who: some View {
+        HStack(spacing: 8) {
+            if let scope {
+                Text(scope.count == 1 ? "Only photo \((set.photos.firstIndex(of: scope[0]) ?? 0) + 1)" : "Only the \(scope.count) you chose").hint(Kit.signal)
+                Spacer()
+                if scope.contains(where: { set.looks?[$0] != nil }) { Button { edit { set in scope.forEach { set.looks?[$0] = nil } } } label: { Text("Same as the rest").link() }.accessibilityIdentifier("sameAsRest") }
+                if scope.count > 1 { Button { state.picks = [] } label: { Text("All photos").link() } }
+            } else if ownCount > 0 {
+                Text("All photos, except \(ownCount) with a style of \(ownCount == 1 ? "its" : "their") own").hint()
+                Spacer()
+                Button { edit { $0.looks = nil } } label: { Text("Include").link() }
+            } else {
+                Text("All photos. Tap one to style it alone.").hint()
+                Spacer()
+            }
+        }
+        .frame(minHeight: 44)
+    }
 
     /// Choosing a look keeps whatever is copied from another photo.
     private func isLike(_ look: Look) -> Bool {
-        var own = set.style
+        var own = self.look
         own.match = 0
         return own == look
     }
 
     private func value(_ one: EditorState.Adjustment) -> Binding<Float> {
-        Binding(get: { set.style[keyPath: one.path] }, set: { new in
-            var look = state.live ?? set.style
-            look[keyPath: one.path] = new
+        Binding(get: { look[keyPath: one.path] }, set: { new in
+            var changed = state.live ?? look
+            changed[keyPath: one.path] = new
             state.isComparing = false // or nothing would seem to happen
-            state.live = look
+            state.live = changed
         })
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
+            who
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(Look.starts, id: \.name) { start in
                         let isOn = isLike(start.look)
-                        Button { state.isComparing = false; state.live = nil; edit { set in var look = start.look; look.match = set.style.match; set.style = look } } label: {
+                        Button { state.isComparing = false; state.live = nil; edit { set in var new = start.look; new.match = state.look(set).match; state.apply(new, to: &set) } } label: {
                             Text(start.name).marking(isOn ? .black : Kit.bone).padding(.horizontal, 12).frame(minHeight: 44).background(isOn ? Kit.bone : Kit.raised).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -99,10 +137,10 @@ struct StylePanel: View {
             if showsAll {
                 ForEach(EditorState.Adjustment.allCases) { ruler($0) }
             } else {
-                Choices(all: EditorState.Adjustment.allCases.map { ($0, $0.title) }, current: state.adjustment, marked: Set(EditorState.Adjustment.allCases.filter { set.style[keyPath: $0.path] != 0 })) { state.adjustment = $0 }
+                Choices(all: EditorState.Adjustment.allCases.map { ($0, $0.title) }, current: state.adjustment, marked: Set(EditorState.Adjustment.allCases.filter { look[keyPath: $0.path] != 0 })) { state.adjustment = $0 }
                 ruler(state.adjustment)
             }
-            if set.style.match > 0, !pro.isPro {
+            if set.copiesLook, !pro.isPro {
                 Button { model.paywall = .matchEdit } label: { Text("Copying a look is a preview here. Saving it is part of Pro.").font(Kit.text(13, .footnote)).underline().foregroundStyle(Kit.steel) }
             }
         }
@@ -110,15 +148,21 @@ struct StylePanel: View {
 
     private func ruler(_ one: EditorState.Adjustment) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-        Ruler(name: one == .match ? "Copy photo \(leader)" : one.title, id: one.rawValue, value: value(one), range: one.range) {
+        Ruler(name: one.title, id: one.rawValue, value: value(one), range: one.range) {
             guard let look = state.live else { return }
             state.live = nil
             edit {
-                $0.style = look
+                state.apply(look, to: &$0)
                 if look.match > 0, $0.lead == nil { $0.lead = $0.leader } // so a new order doesn't change whose look it is
             }
         }
-        Text(one == .match && !state.showsAll && isLeading ? "This is the photo being copied, so it doesn't change." : one.detail).hint()
+            if one == .match {
+                HStack {
+                    Text(isLeading ? "This is the photo being copied, so it doesn't change." : "Gives photos the light and color of photo \(leader).").hint()
+                    Spacer()
+                    Button { state.close(); state.isChoosingSource = true; state.say("Tap the photo whose look you want") } label: { Text("Choose photo").link() }.accessibilityIdentifier("chooseSource")
+                }
+            } else { Text(one.detail).hint() }
         }
     }
 }
