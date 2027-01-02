@@ -1,6 +1,6 @@
 #!/bin/bash
 # Follows `main` on one Mac: build, tap through the app with the sample photos, take pictures, then wait for the next push.
-# Results go to RESULTS_BRANCH in the repository that runs this. Ends after 20 idle minutes or 2 hours, or when a commit
+# Results go to RESULTS_BRANCH in the repository that runs this. Ends after 40 idle minutes or 2 hours, or when a commit
 # marked [testflight] passes, so the next step can upload it. [quick] skips the tests, for code that already passed.
 # [store] also takes App Store pictures.
 export BUNDLE_ID=com.dg21032.curator TEAM_ID=""
@@ -91,12 +91,14 @@ fi
 while :; do
   git fetch -q --depth 1 origin main; sha=$(git rev-parse FETCH_HEAD); now=$(date +%s)
   if [ "$sha" = "$done_sha" ]; then
-    [ $((now - idle)) -gt 1200 ] || [ $((now - $(cat "$clock"))) -gt 7200 ] && break
+    [ $((now - idle)) -gt 2400 ] || [ $((now - $(cat "$clock"))) -gt 7200 ] && break
     sleep 5; continue
   fi
   before=$(git hash-object tools/mac_session.sh); git checkout -qf FETCH_HEAD
   [ "$before" = "$(git hash-object tools/mac_session.sh)" ] || UPLOADED_SHA= exec bash tools/mac_session.sh # this script changed too
   rm -rf "${out:?}"/*.txt "${out:?}/shots"; echo "$sha" > "$out/sha.txt"; passed=""; message=$(git log -1 --format=%B)
+  # [sdk] prints what the SDK really declares for newer APIs, because their documentation is thin.
+  if echo "$message" | grep -qF "[sdk]"; then bash tools/sdk_look.sh > "$out/sdk.txt" 2>&1; publish "SDK ${sha::7}"; fi
   xcodegen -q
   if xcodebuild build-for-testing $project -destination 'generic/platform=iOS Simulator' $fast > build.log 2>&1; then
     note "BUILD OK"; grep "warning:" build.log | grep -v appintents | sort -u | head -20 >> "$out/result.txt"; publish "Built ${sha::7}"
