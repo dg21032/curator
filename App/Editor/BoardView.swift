@@ -113,7 +113,7 @@ struct SparesView: View {
     var rows = 1
 
     private var isLeaving: Bool { state.drag.map { !$0.isSpare && $0.slot == nil } ?? false }
-    private var canLeave: Bool { set.photos.count > SetBuilder.smallest }
+    private var canLeave: Bool { self.set.photos.count > SetBuilder.smallest }
     private var size: Int { columns * rows }
     private var free: [String] { state.spares.filter { !set.photos.contains($0) } }
     private var shown: [String] {

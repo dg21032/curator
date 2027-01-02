@@ -237,6 +237,8 @@ public final class Atlas: Sendable {
             if let seen = circles.first(where: { circle in here.contains { NamedPlace(name: "", areas: [circle.0]).contains($0) } }) { areas.append(seen.0) }
             else if areas.isEmpty, let first = circles.first, first.1 >= (isPointed ? 15_000 : 250_000) { areas.append(first.0) }
         }
+        // "French" means France.
+        if areas.count == 1, case .countries(let all)? = areas.first, all.count == 1, let one = all.first { return NamedPlace(name: Self.shortNames[countries[one].code] ?? countries[one].name, areas: areas) }
         return areas.isEmpty ? nil : NamedPlace(name: Self.title(name), areas: areas)
     }
 

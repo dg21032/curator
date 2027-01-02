@@ -147,6 +147,7 @@ extension Lens {
     var title: String {
         switch self {
         case .blend: "Best match"
+        case .story: "Story"
         case .color: "Color"
         case .edit: "Edit"
         case .subject: "Subject"
@@ -156,15 +157,17 @@ extension Lens {
     var detail: String {
         switch self {
         case .blend: "Color, edit and what's in the photos"
+        case .story: "A trip or a month in order, with something from each part"
         case .color: "The same palette, whatever they show"
         case .edit: "The same filter, tones and contrast"
         case .subject: "The same kind of thing or place"
-        case .moment: "One day or trip, best shots only"
+        case .moment: "One day or weekend, best shots only"
         }
     }
     var symbol: String {
         switch self {
         case .blend: "sparkles.rectangle.stack"
+        case .story: "book.pages"
         case .color: "paintpalette"
         case .edit: "camera.filters"
         case .subject: "mountain.2"

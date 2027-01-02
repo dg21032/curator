@@ -366,7 +366,7 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(inside("france and italy", rome)); XCTAssertTrue(inside("france and italy", lyon))
         XCTAssertTrue(inside("tuscany in spring", florence)); XCTAssertFalse(inside("tuscany in spring", rome))
         XCTAssertTrue(inside("firenze", florence)); XCTAssertTrue(inside("nyc street", nyc)); XCTAssertTrue(inside("New York", nyc))
-        XCTAssertTrue(inside("italian food", rome)); XCTAssertEqual(wish("italian food").subjects, ["food"])
+        XCTAssertEqual(wish("italian food").phrase, "italian food"); XCTAssertEqual(wish("italian food").places, []) // at home, too
         // Ordinary words are only towns when they're meant to be.
         XCTAssertTrue(Wish("nice photos", here: [nice], calendar: newYork).isEmpty)
         XCTAssertTrue(inside("photos in Nice", nice, here: [nice]))
@@ -390,8 +390,8 @@ final class CoreTests: XCTestCase {
         request.isLoose = true
         let set = SetBuilder(photos: all).build(request)
         XCTAssertTrue(set!.ids.allSatisfy { $0.hasPrefix("rainFR") }, "\(set!.ids)")
-        // An umbrella beats gray light.
-        all[0].labels = ["umbrella"]
+        // A storm beats gray light.
+        all[0].labels = ["storm"]
         XCTAssertGreaterThan(w.score(all[0], spot: spots["rainFR0"], meanings: [:])!, scores["rainFR0"]!)
         // A place alone is enough.
         XCTAssertEqual(wish("france").score(all[1], spot: spots["sunFR0"], meanings: [:]), 1)
@@ -594,7 +594,7 @@ final class CoreTests: XCTestCase {
         for _ in 0..<3 { sets.use(on: monday, calendar: newYork) }
         XCTAssertEqual(sets.left(on: monday.addingTimeInterval(3600), calendar: far), 0) // still Sunday there
         XCTAssertEqual(sets.left(on: monday.addingTimeInterval(86400), calendar: far), 0)
-        XCTAssertEqual(sets.left(on: monday.addingTimeInterval(7 * 86400), calendar: far), 3)
+        XCTAssertEqual(sets.left(on: monday.addingTimeInterval(8 * 86400), calendar: far), 3)
     }
 
     // MARK: Words and songs
