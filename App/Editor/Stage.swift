@@ -57,7 +57,7 @@ struct Stage: View {
             .clipped()
             .contentShape(.rect)
             .gesture(move(CGSize(width: w, height: h), aspect: whole.width / whole.height), including: isCropping ? .all : .subviews)
-            .gesture(DragGesture(minimumDistance: 4).onChanged { slide($0.translation, CGSize(width: w, height: h)) }.onEnded { _ in held = pan }, including: !isCropping && zoom > 1 ? .all : .subviews)
+            .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { slide($0.translation, CGSize(width: w, height: h)) }.onEnded { _ in held = pan }, including: !isCropping && zoom > 1 ? .all : .subviews)
             .simultaneousGesture(MagnifyGesture().onChanged { zoom = min(max(base * $0.magnification, 0.7), 5) }.onEnded { _ in settle(CGSize(width: w, height: h)) }, including: isCropping ? .subviews : .all)
             .onTapGesture(count: 2) {
                 guard !isCropping else { return }

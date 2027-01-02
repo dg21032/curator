@@ -105,19 +105,13 @@ struct Pager: View {
     let state: EditorState
     let edit: Edit
 
+    // A page view opens on the chosen photo every time. A scroll view with the same binding started at the first one.
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(set.photos, id: \.self) { id in
-                    Stage(set: set, id: id, state: state, edit: edit).padding(.horizontal, 8).containerRelativeFrame(.horizontal).id(id)
-                }
+        TabView(selection: Binding(get: { state.selected ?? set.photos.first ?? "" }, set: { if set.photos.contains($0) { state.selected = $0 } })) {
+            ForEach(set.photos, id: \.self) { id in
+                Stage(set: set, id: id, state: state, edit: edit).padding(.horizontal, 8).tag(id)
             }
-            .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: Binding(get: { state.selected }, set: { if let new = $0 { state.selected = new } }))
-        .scrollDisabled(state.isZoomed)
-        .scrollIndicators(.hidden)
-        .clipped()
+        .tabViewStyle(.page(indexDisplayMode: .never))
     }
 }

@@ -27,6 +27,16 @@ final class CuratorUITests: XCTestCase {
         XCTFail("Missing: \(what)")
     }
 
+    /// Opens a photo and makes sure it's that one on the screen.
+    private func open(_ number: Int) {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tile-' AND label BEGINSWITH %@", "Photo \(number) of")).firstMatch.tap()
+        let stage = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'stage' AND label BEGINSWITH %@", "Photo \(number) of")).firstMatch
+        need(stage, "photo \(number) up close")
+        Thread.sleep(forTimeInterval: 1)
+        let middle = app.windows.firstMatch.frame.midX
+        XCTAssertTrue(stage.frame.minX < middle && stage.frame.maxX > middle, "Another photo opened instead of \(number)")
+    }
+
     private func makeSet(_ kind: String) {
         app.buttons["makeSet"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", kind)).firstMatch
@@ -88,7 +98,10 @@ final class CuratorUITests: XCTestCase {
         }
         app.buttons["closeTray"].tap()
         // A tap opens a photo, and buttons do what dragging does.
-        tiles.element(boundBy: 0).tap()
+        open(5)
+        shot("4-open-5")
+        app.buttons["allPhotos"].tap()
+        open(1)
         let stage = app.descendants(matching: .any).matching(identifier: "stage").firstMatch
         need(stage, "the photo up close")
         shot("4-open", after: 3)
@@ -134,8 +147,7 @@ final class CuratorUITests: XCTestCase {
         tiles.element(boundBy: 1).tap()
         shot("5-style-copied", after: 3)
         // One photo with a style of its own.
-        tiles.element(boundBy: 2).tap()
-        need(stage, "the photo to style")
+        open(3)
         app.buttons["adjust-looks"].tap()
         app.buttons["look-Mono"].tap()
         need(app.buttons["sameAsRest"], "the way back to the shared style")
