@@ -651,6 +651,30 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(FeedOrder.best([], above: blue), []); XCTAssertEqual(FeedOrder.best([orange[0]], above: blue), [0])
     }
 
+    func testPhotosAreReadOnce() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), day = 86400.0
+        var p = photo("a", pixels(0.5, 0.4, 0.3), content: subject(1))
+        p.level = 1; p.modified = now
+        XCTAssertFalse(p.isSettled(now))
+        // The phrase model failed: nothing is asked again tomorrow, and it is after two weeks.
+        p.reading = PhotoTraits.reading; p.gaveUp(now)
+        XCTAssertFalse(p.isCurrent); XCTAssertTrue(p.isSeen)
+        XCTAssertTrue(p.isSettled(now.addingTimeInterval(day))); XCTAssertFalse(p.isSettled(now.addingTimeInterval(15 * day)))
+        p.triedReading = PhotoTraits.reading - 1
+        XCTAssertFalse(p.isSettled(now), "A new version may do better")
+        p.topic = subject(2)
+        XCTAssertTrue(p.isSettled(now.addingTimeInterval(400 * day)))
+        // Going into an album changes the date and not the picture.
+        XCTAssertFalse(p.needsLook(changed: now.addingTimeInterval(day), isAdjusted: false))
+        XCTAssertTrue(p.needsLook(changed: now.addingTimeInterval(day), isAdjusted: true))
+        p.adjusted = true
+        XCTAssertTrue(p.needsLook(changed: now.addingTimeInterval(day), isAdjusted: false), "Back to the original")
+        XCTAssertFalse(p.needsLook(changed: now, isAdjusted: true))
+        // An edit that only changes color keeps what the models said.
+        p.lookAgain(PhotoTraits(look: pixels(0.2, 0.5, 0.9), id: "a", date: nil, aspect: p.aspect, modified: now.addingTimeInterval(day)))
+        XCTAssertTrue(p.isSettled(now)); XCTAssertEqual(p.modified, now.addingTimeInterval(day))
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

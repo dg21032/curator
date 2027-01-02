@@ -125,7 +125,8 @@ private struct ReadingLine: View {
         let isFirst = scanner.looked < scanner.total
         VStack(alignment: .leading, spacing: 6) {
             ProgressView(value: Double(isFirst ? scanner.looked : scanner.judged), total: Double(max(scanner.total, 1)))
-            Text(isFirst ? "Reading colors: \(scanner.looked.formatted()) of \(scanner.total.formatted())" : "Looking closer: \(scanner.judged.formatted()) of \(scanner.total.formatted()). You can already make sets.")
+            let left = scanner.total - scanner.judged, isUpdate = (scanner.report?.updated ?? 0) > (scanner.report?.new ?? 0) + (scanner.report?.unfinished ?? 0)
+            Text(isUpdate && !isFirst ? "One-time update so you can search by words: \(left.formatted()) photos left. Everything already read is kept." : isFirst ? "Reading colors: \(scanner.looked.formatted()) of \(scanner.total.formatted())" : "Looking closer: \(scanner.judged.formatted()) of \(scanner.total.formatted()). You can already make sets.")
                 .font(.footnote).foregroundStyle(Color.quiet).monospacedDigit()
             if scanner.canFinishInBackground { Button("Finish while I do something else") { scanner.finishInBackground() }.font(.footnote.weight(.medium)).buttonStyle(.bordered) }
             if scanner.isFinishing { Text("You can leave Curator now. It keeps going.").font(.footnote) }

@@ -303,7 +303,7 @@ final class AppModel {
         if waits, wish.needsPhrase || !wish.ruledOut.isEmpty {
             // What's in a photo is only known after the second pass, so the ones from the right time go first.
             let facts = wish.facts, known = traits, spots = scanner.spots
-            let waiting = await Task.detached { ids.filter { id in known[id].map { !$0.isCurrent && (facts.isEmpty || facts.score($0, spot: spots[id], meanings: [:]) ?? 0 > 0) } ?? false } }.value
+            let waiting = await Task.detached { ids.filter { id in known[id].map { !$0.isSettled() && (facts.isEmpty || facts.score($0, spot: spots[id], meanings: [:]) ?? 0 > 0) } ?? false } }.value
             await scanner.prepare(Array(waiting.prefix(1500)), seconds: 10)
         }
         let known = traits, spots = scanner.spots

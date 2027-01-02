@@ -23,7 +23,8 @@ enum Analyzer {
         guard let asset = asset ?? Library.asset(id), let image = await Library.tiny(asset) else { return nil }
         return await on(reading) {
             guard let colors = pixels(image) else { return nil }
-            let new = PhotoTraits(look: colors, id: id, date: asset.creationDate, aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)), modified: asset.modificationDate)
+            var new = PhotoTraits(look: colors, id: id, date: asset.creationDate, aspect: Float(asset.pixelWidth) / Float(max(asset.pixelHeight, 1)), modified: asset.modificationDate)
+            new.adjusted = asset.hasAdjustments
             guard var old else { return new }
             old.lookAgain(new)
             return old
@@ -33,11 +34,20 @@ enum Analyzer {
     // MARK: What it shows, and how good it is
 
     static func judge(_ id: String, _ asset: PHAsset?, _ old: PhotoTraits?) async -> PhotoTraits? {
+        // With everything else known, only the phrase model is missing. If it can't run, there's no use opening the picture.
+        let isSeen = old?.isSeen ?? false
+        if isSeen, !Topic.canRead { return nil }
         guard var traits = old, let asset = asset ?? Library.asset(id), let image = await Library.thumbnail(asset, side: 360) else { return nil }
         return await on(models) {
             let handler = VNImageRequestHandler(cgImage: image)
             let print = VNGenerateImageFeaturePrintRequest(), beauty = VNCalculateImageAestheticsScoresRequest(), classify = VNClassifyImageRequest()
             let topic = Topic.request()
+            if isSeen {
+                run(topic.map { [$0] } ?? [], handler)
+                guard let new = Topic.numbers(topic) else { return nil }
+                traits.topic = new
+                return traits
+            }
             run([print, beauty, classify] + (topic.map { [$0] } ?? []), handler)
             let score = beauty.results?.first
             let isDull = score?.isUtility ?? false
@@ -64,7 +74,7 @@ enum Analyzer {
             if let new = Topic.numbers(topic) { traits.topic = new }
             traits.quality = quality
             traits.level = max(traits.level ?? 2, 1)
-            if traits.topic != nil { traits.reading = PhotoTraits.reading }
+            traits.reading = PhotoTraits.reading
             return traits
         }
     }

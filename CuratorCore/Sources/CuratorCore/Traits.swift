@@ -68,6 +68,11 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
     public static let reading = 2
     /// When the photo was last changed, to notice edits.
     public var modified: Date?
+    /// Whether it had edits when it was measured. Photos changes the date for other reasons too, such as a new album.
+    public var adjusted: Bool?
+    /// The last time the second pass couldn't finish it, and the version that tried.
+    public var tried: Date?
+    public var triedReading: Int?
 
     public init(id: String, date: Date?, aspect: Float, palette: [Swatch], grade: Grade, content: ContentPrint?, labels: [String],
                 quality: Float, isUtility: Bool, faces: Int, focusX: Float = 0.5, focusY: Float = 0.5) {
@@ -96,15 +101,38 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
     /// Level 1 adds what the photo shows and how good it is. Every photo gets this, in the second pass.
     public var isJudged: Bool { (level ?? 2) >= 1 }
     public var isCurrent: Bool { isJudged && reading == Self.reading && topic != nil }
+    /// What the second pass takes from Apple's models is there, whatever became of the phrase model.
+    public var isSeen: Bool { isJudged && reading == Self.reading && content != nil }
+
+    /// Nothing more to do for now. A photo that can't be finished, often because its picture is only in iCloud, is tried
+    /// again after two weeks and not at every launch.
+    public func isSettled(_ now: Date = Date()) -> Bool {
+        if isCurrent { return true }
+        guard triedReading == Self.reading, let tried else { return false }
+        return now.timeIntervalSince(tried) < 14 * 86400
+    }
+
+    public mutating func gaveUp(_ now: Date = Date()) {
+        tried = now
+        triedReading = Self.reading
+    }
+
+    /// Whether a photo whose date changed has to be looked at again. Without edits before or now, the picture is the same.
+    public func needsLook(changed: Date, isAdjusted: Bool) -> Bool {
+        guard let modified else { return isAdjusted }
+        return changed > modified.addingTimeInterval(1) && (isAdjusted || adjusted == true)
+    }
+
     /// Level 2 adds faces and where to crop. Only photos in a set need it.
     public var isDetailed: Bool { (level ?? 2) >= 2 }
 
     /// Takes a new look at an edited photo and keeps everything that an edit doesn't change.
     public mutating func lookAgain(_ new: PhotoTraits) {
         modified = new.modified
-        // Adding a photo to an album changes its date too.
-        if aspect == new.aspect, palette == new.palette, grade == new.grade { return }
-        if abs(aspect - new.aspect) > 0.01 { reading = nil } // cropped, so it may show something else
+        adjusted = new.adjusted
+        // The same picture gives slightly different numbers from another thumbnail.
+        if abs(aspect - new.aspect) < 0.01, Palette.distance(palette, new.palette) < 0.02, grade.distance(to: new.grade) < 0.1 { return }
+        if abs(aspect - new.aspect) > 0.01 { reading = nil; tried = nil } // cropped, so it may show something else
         palette = new.palette
         grade = new.grade
         aspect = new.aspect

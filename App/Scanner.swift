@@ -43,6 +43,14 @@ final class Scanner {
     @ObservationIgnored private var savedAt = Date()
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var unreadable: Set<String> = []
+    /// Photos without any picture on this iPhone, and when that was. Kept between launches, so they aren't asked for every time.
+    @ObservationIgnored private var skipped: [String: Date] = [:]
+    @ObservationIgnored private var skippedChanged = false
+
+    /// What the last scan had to do, and why. Shown in Settings.
+    struct Report: Codable { var date = Date(); var new = 0, edited = 0, unfinished = 0, updated = 0, retried = 0; var total: Int { new + edited + unfinished + updated + retried } }
+    private(set) var report = UserDefaults.standard.data(forKey: "scanReport").flatMap { try? JSONDecoder().decode(Report.self, from: $0) }
+
     /// Photos someone is waiting for.
     @ObservationIgnored private var first: [String] = []
     @ObservationIgnored private var watcher: LibraryWatcher?
@@ -59,6 +67,7 @@ final class Scanner {
             await load()
             await refresh()
             hasListed = true
+            account()
             isScanning = looked < total || judged < total
             await pass(.look)
             let more = alsoNeeded().filter { traits[$0] == nil }
@@ -79,6 +88,20 @@ final class Scanner {
         scan?.cancel()
         await scan?.value
         await flush()
+    }
+
+    private func account() {
+        var now = Report()
+        for id in order where !unreadable.contains(id) {
+            guard let t = traits[id] else { now.new += 1; continue }
+            if stale.contains(id) { now.edited += 1 }
+            if t.isSettled() { continue }
+            if t.tried != nil { now.retried += 1 } else if (t.level ?? 2) < 1 { now.unfinished += 1 } else { now.updated += 1 }
+        }
+        guard now.total > 0 else { return }
+        report = now
+        UserDefaults.standard.set(try? JSONEncoder().encode(now), forKey: "scanReport")
+        Analyzer.log.notice("SCAN needs new \(now.new, privacy: .public) edited \(now.edited, privacy: .public) unfinished \(now.unfinished, privacy: .public) updated \(now.updated, privacy: .public) retried \(now.retried, privacy: .public)")
     }
 
     /// Something was added, deleted or edited.
@@ -105,6 +128,7 @@ final class Scanner {
                     return (known, written > known.count * 2 + 200)
                 }.value
                 traits = found
+                skipped = Disk.load([String: Date].self, "skipped") ?? [:]
                 // Tidied up afterwards, so nobody waits for it. Anything new is written after it.
                 if isWorn {
                     saving = Task { await Task.detached(priority: .utility) { if (try? log.rewrite(Array(found.values))) != nil { try? FileManager.default.removeItem(at: old) } }.value }
@@ -132,7 +156,9 @@ final class Scanner {
         self.assets = assets
         order = ids
         let here = Set(ids).union(alsoNeeded())
-        if traits.keys.contains(where: { !here.contains($0) }) { traits = traits.filter { here.contains($0.key) } }
+        // Only when everything can be seen does a missing photo mean it was deleted. Otherwise access may come back, and
+        // measuring it again would be a waste.
+        if Library.access == .authorized, !ids.isEmpty, traits.keys.contains(where: { !here.contains($0) }) { traits = traits.filter { here.contains($0.key) } }
         let known = spots, list = ids.compactMap { assets[$0] }
         (self.spots, self.here, self.commonPlaces) = await Task.detached { () -> ([String: Spot], Set<Spot>, [String]) in
             let atlas = Atlas.shared
@@ -147,11 +173,9 @@ final class Scanner {
             let here = Dictionary(found.values.map { ([Int($0.latitude * 10), Int($0.longitude * 10)], $0) }, uniquingKeysWith: { first, _ in first }).values
             return (found, Set(here), atlas.common(Array(found.values)))
         }.value
-        // Photos changed since they were measured need a new look. Going back to the original counts too.
-        stale = Set(edited.compactMap { id, change in
-            guard let old = traits[id] else { return nil }
-            return old.modified.map { change.date > $0.addingTimeInterval(1) } ?? change.isAdjusted ? id : nil
-        })
+        // Photos edited since they were measured need a new look. Going back to the original counts too.
+        stale = Set(edited.compactMap { id, change in traits[id]?.needsLook(changed: change.date, isAdjusted: change.isAdjusted) == true ? id : nil })
+        for (id, date) in skipped where Date().timeIntervalSince(date) < 14 * 86400 && (edited[id]?.date ?? .distantPast) < date { unreadable.insert(id) }
         count()
     }
 
@@ -159,7 +183,8 @@ final class Scanner {
 
     private func count() {
         looked = order.count(where: { traits[$0] != nil || unreadable.contains($0) })
-        judged = order.count(where: { traits[$0]?.isCurrent == true || unreadable.contains($0) })
+        let now = Date()
+        judged = order.count(where: { traits[$0]?.isSettled(now) == true || unreadable.contains($0) })
     }
 
     private enum Pass: Sendable { case look, judge }
@@ -178,18 +203,18 @@ final class Scanner {
         if unreadable.contains(id) { return false }
         switch pass {
         case .look: return traits[id] == nil || stale.contains(id)
-        case .judge: return traits[id].map { !$0.isCurrent } ?? false
+        case .judge: return traits[id].map { !$0.isSettled() } ?? false
         }
     }
 
     private func pass(_ pass: Pass) async {
         if Task.isCancelled { return }
         // Worked out away from the main thread, because going through a big library takes a moment even when nothing is new.
-        let (list, known, loved, old, skipped) = (order, traits, Set(facts.keys), stale, unreadable)
+        let (list, known, loved, old, skipped, now) = (order, traits, Set(facts.keys), stale, unreadable, Date())
         let (all, neighbors) = await Task.detached { () -> ([String], [String: String]) in
             let waiting = ScanOrder.order(list, favorites: loved).filter { id in
                 if skipped.contains(id) { return false }
-                return pass == .look ? known[id] == nil || old.contains(id) : known[id].map { !$0.isCurrent } ?? false
+                return pass == .look ? known[id] == nil || old.contains(id) : known[id].map { !$0.isSettled(now) } ?? false
             }
             return (waiting, pass == .judge && !waiting.isEmpty ? Dictionary(zip(list.dropFirst(), list), uniquingKeysWith: { first, _ in first }) : [:])
         }.value
@@ -215,9 +240,16 @@ final class Scanner {
         }
         func show() {
             for (id, t) in batch {
-                if let t { traits[id] = t; unsaved[id] = t; stale.remove(id) } else { unreadable.insert(id) }
-                // A model failed, or the picture is only in iCloud. Tried again the next time the app starts.
-                if pass == .judge, t?.isCurrent != true { unreadable.insert(id) }
+                if let t { traits[id] = t; unsaved[id] = t; stale.remove(id) }
+                // A model failed, or the picture is only in iCloud. That's written down, or every launch would try again.
+                if pass == .judge, t?.isCurrent != true, var left = t ?? traits[id] {
+                    left.gaveUp()
+                    traits[id] = left
+                    unsaved[id] = left
+                } else if t == nil {
+                    unreadable.insert(id)
+                    if traits[id] == nil { self.skipped[id] = Date(); skippedChanged = true }
+                }
             }
             batch = []
             shown = Date()
@@ -270,6 +302,7 @@ final class Scanner {
 
     /// Adds what's new to the file.
     func flush() async {
+        if skippedChanged { skippedChanged = false; Disk.save(skipped, "skipped") }
         guard !unsaved.isEmpty else { await saving?.value; return }
         let new = unsaved, log = log, before = saving
         unsaved = [:]
@@ -423,10 +456,13 @@ final class Scanner {
     }
 }
 
-/// Tells when photos are added, deleted or edited, at most every few seconds.
-private final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver {
+/// Tells when photos are added, deleted or edited, at most every few seconds. Albums, people and syncing change the library all
+/// the time without changing a photo, and those are left out.
+private final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
     private let changed: @MainActor () -> Void
     @MainActor private var waiting: Task<Void, Never>?
+    private let lock = NSLock()
+    private var images = PHAsset.fetchAssets(with: .image, options: nil)
 
     init(changed: @escaping @MainActor () -> Void) {
         self.changed = changed
@@ -435,6 +471,11 @@ private final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func photoLibraryDidChange(_ change: PHChange) {
+        lock.lock()
+        let details = change.changeDetails(for: images)
+        if let details { images = details.fetchResultAfterChanges }
+        lock.unlock()
+        guard let details, !details.hasIncrementalChanges || details.insertedIndexes?.isEmpty == false || details.removedIndexes?.isEmpty == false || details.changedIndexes?.isEmpty == false else { return }
         Task { @MainActor in
             waiting?.cancel()
             waiting = Task {

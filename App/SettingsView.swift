@@ -32,6 +32,7 @@ struct SettingsView: View {
                         LabeledContent("Photos read", value: "\(model.scanner.judged.formatted()) of \(model.scanner.total.formatted())")
                         if model.scanner.isScanning { ProgressView(value: Double(model.scanner.judged), total: Double(max(model.scanner.total, 1))) }
                     }
+                    if let last = model.scanner.report { LabeledContent("Last time", value: Self.why(last)) }
                     if model.scanner.canFinishInBackground { Button("Finish while I do something else") { model.scanner.finishInBackground() } }
                     if model.access == .limited { Button("Add more photos") { Library.askForMore() } }
                     Button("Change access") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
@@ -59,6 +60,12 @@ struct SettingsView: View {
             .background(Color.paper)
             .navigationTitle("Settings")
         }
+    }
+
+    /// What the last scan had to read, and why.
+    private static func why(_ r: Scanner.Report) -> String {
+        let parts = [(r.new, "new"), (r.edited, "edited"), (r.unfinished, "unfinished"), (r.updated, "after an update"), (r.retried, "tried again")]
+        return parts.filter { $0.0 > 0 }.map { "\($0.0.formatted()) \($0.1)" }.joined(separator: ", ")
     }
 
     private func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }

@@ -24,6 +24,8 @@ enum Topic {
     private static let plain: [Float] = Bundle.main.url(forResource: "plain", withExtension: "json").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([Float].self, from: $0) } ?? []
     private static let plainSize = plain.reduce(Float(0)) { $0 + $1 * $1 }.squareRoot()
 
+    static var canRead: Bool { photos != nil }
+
     static func request() -> VNCoreMLRequest? {
         photos.map { model in
             let request = VNCoreMLRequest(model: model)
