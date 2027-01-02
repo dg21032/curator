@@ -61,10 +61,35 @@ public enum Format: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The biggest crop of this shape that keeps the focus as close to the middle as it can.
-    public func crop(width: Double, height: Double, focusX: Double, focusY: Double) -> (x: Double, y: Double, width: Double, height: Double) {
+    /// The biggest crop of this shape that keeps the focus as close to the middle as it can. `zoom` 2 shows half as much.
+    public func crop(width: Double, height: Double, focusX: Double, focusY: Double, zoom: Double = 1) -> (x: Double, y: Double, width: Double, height: Double) {
         guard let aspect, width > 0, height > 0 else { return (0, 0, width, height) }
-        let w = min(width, height * aspect), h = min(height, width / aspect)
+        let w = min(width, height * aspect) / max(zoom, 1), h = min(height, width / aspect) / max(zoom, 1)
         return (min(max(focusX * width - w / 2, 0), width - w), min(max(focusY * height - h / 2, 0), height - h), w, h)
+    }
+}
+
+/// Where one photo is cropped, when somebody moved it.
+public struct Framing: Codable, Hashable, Sendable {
+    /// The middle of the crop, 0 to 1 from the top left.
+    public var x: Double
+    public var y: Double
+    public var zoom: Double
+    public static let zooms = 1.0...3.0
+
+    public init(x: Double, y: Double, zoom: Double = 1) {
+        self.x = x
+        self.y = y
+        self.zoom = zoom
+    }
+
+    /// Moves the photo under its frame. `dx` and `dy` are shares of the frame, and `aspect` is the photo's. What comes back is
+    /// where the crop really is, so dragging back from an edge responds at once.
+    public func moved(dx: Double, dy: Double, zoom scale: Double = 1, in format: Format, aspect: Double) -> Framing {
+        let z = min(max(zoom * scale, Self.zooms.lowerBound), Self.zooms.upperBound)
+        let c = format.crop(width: aspect, height: 1, focusX: x, focusY: y, zoom: z)
+        let wanted = (x: (c.x + c.width / 2 - dx * c.width) / aspect, y: c.y + c.height / 2 - dy * c.height)
+        let f = format.crop(width: aspect, height: 1, focusX: wanted.x, focusY: wanted.y, zoom: z)
+        return Framing(x: (f.x + f.width / 2) / aspect, y: f.y + f.height / 2, zoom: z)
     }
 }

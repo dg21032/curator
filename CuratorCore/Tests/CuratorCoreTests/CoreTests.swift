@@ -441,6 +441,58 @@ final class CoreTests: XCTestCase {
         var labeled = plain
         labeled.labels = ["dog"]
         XCTAssertGreaterThan(w.score(labeled, match: Wish.match(0.06), meanings: ["dog": ["dog": 1]])!, 0.8)
+    // MARK: Editing
+
+    func testAPlainLookChangesNothingAndABigOneStaysInRange() {
+        let plain = Styling(shift: nil, look: Look())
+        XCTAssertTrue(plain.isPlain)
+        for c in pixels(0.8, 0.5, 0.3) { XCTAssertEqual(plain.apply(c), c) }
+        for look in [Look(warmth: 1, contrast: 1, fade: 1, color: 1), Look(warmth: -1, contrast: -1, fade: 1, color: -1)] {
+            let s = Styling(shift: nil, look: look)
+            var last: Float = -1
+            for i in 0...100 {
+                let out = s.apply(Lab(l: Float(i) / 100, a: 0, b: 0))
+                XCTAssertTrue((0...1).contains(out.l))
+                XCTAssertGreaterThanOrEqual(out.l, last - 0.0001, "brighter must stay brighter")
+                last = out.l
+            }
+        }
+    }
+
+    func testAdjustmentsDoWhatTheySay() {
+        let own = Grade(pixels: pixels(0.7, 0.5, 0.4))
+        func after(_ look: Look) -> Grade { Grade(pixels: pixels(0.7, 0.5, 0.4).map { Styling(shift: nil, look: look).apply($0) }) }
+        XCTAssertGreaterThan(after(Look(warmth: 0.5)).warmth, own.warmth); XCTAssertLessThan(after(Look(warmth: -0.5)).warmth, own.warmth)
+        XCTAssertGreaterThan(after(Look(contrast: 0.5)).contrast, own.contrast); XCTAssertLessThan(after(Look(contrast: -0.5)).contrast, own.contrast)
+        XCTAssertGreaterThan(after(Look(fade: 0.8)).black, own.black + 0.05)
+        XCTAssertGreaterThan(after(Look(color: 0.5)).chroma, own.chroma); XCTAssertTrue(after(Look(color: -1)).isBlackAndWhite)
+    }
+
+    func testMovingACropFollowsTheFingerAndStopsAtTheEdge() {
+        // A wide photo in a square: there's only room to move sideways.
+        let start = Framing(x: 0.5, y: 0.5)
+        let right = start.moved(dx: 0.25, dy: 0.4, in: .square, aspect: 2)
+        XCTAssertEqual(right.x, 0.375, accuracy: 0.0001); XCTAssertEqual(right.y, 0.5, accuracy: 0.0001)
+        let edge = start.moved(dx: 9, dy: 0, in: .square, aspect: 2)
+        XCTAssertEqual(edge.x, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(edge.moved(dx: -0.1, dy: 0, in: .square, aspect: 2).x, 0.3, accuracy: 0.0001) // no dead zone
+        let close = start.moved(dx: 0, dy: 0, zoom: 2, in: .square, aspect: 2)
+        XCTAssertEqual(Format.square.crop(width: 2, height: 1, focusX: close.x, focusY: close.y, zoom: close.zoom).width, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(start.moved(dx: 0, dy: 0, zoom: 99, in: .square, aspect: 2).zoom, 3)
+    }
+
+    func testTheBoardFitsEverythingAndFindsSlots() {
+        for count in 1...20 {
+            let fit = Board.fit(count, width: 366, height: 460, aspect: 0.8, gap: 6)
+            let rows = (Double(count) / Double(fit.columns)).rounded(.up)
+            XCTAssertLessThanOrEqual(fit.width * Double(fit.columns) + 6 * Double(fit.columns - 1), 366.01)
+            XCTAssertLessThanOrEqual(fit.height * rows + 6 * (rows - 1), 460.01)
+            XCTAssertGreaterThan(fit.width, 60)
+        }
+        XCTAssertEqual(Board.slot(x: 110, y: 10, count: 8, columns: 3, width: 100, height: 125, gap: 6), 1)
+        XCTAssertEqual(Board.slot(x: 900, y: 900, count: 8, columns: 3, width: 100, height: 125, gap: 6), 7)
+        XCTAssertEqual(Board.moved(["a", "b", "c", "d"], "a", to: 2), ["b", "c", "a", "d"])
+        XCTAssertEqual(Board.moved(["a", "b"], "new", to: 1), ["a", "new", "b"])
     }
 
     // MARK: Words and songs
