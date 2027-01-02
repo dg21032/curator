@@ -89,7 +89,8 @@ final class Scanner {
         }
     }
 
-    private func load() async {
+    /// Returns once what was measured before is in memory.
+    func load() async {
         if loading == nil {
             loading = Task {
                 let log = log

@@ -74,8 +74,8 @@ struct BoardView: View {
     }
 
     private func target(_ at: CGPoint, left: CGFloat, top: CGFloat, fit: (columns: Int, width: Double, height: Double)) -> Int? {
-        // Anywhere past the edge of the board, on the side where the spares are, takes it out.
-        guard frame.insetBy(dx: -24, dy: -24).contains(at) else { return nil }
+        // Past the edge where the spares are takes it out: below on a narrow page, and to the right or below on a wide one.
+        guard at.y < frame.maxY + 24, at.x < frame.maxX + 24 else { return nil }
         return Board.slot(x: at.x - frame.minX - left, y: at.y - frame.minY - top, count: set.photos.count, columns: fit.columns, width: fit.width, height: fit.height, gap: gap)
     }
 

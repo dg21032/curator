@@ -149,8 +149,17 @@ final class AppModel {
 
     // MARK: Saving
 
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+
+    /// For changes that come quickly after each other. Leaving the app saves right away.
+    private func saveSoon() {
+        waiting?.cancel()
+        waiting = Task { try? await Task.sleep(for: .seconds(0.6)); if !Task.isCancelled { save() } }
+    }
+
     func save() {
         guard loaded else { return }
+        waiting?.cancel()
         Disk.save(saved, "saved")
     }
 
@@ -213,14 +222,14 @@ final class AppModel {
                                  feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], wished: wished, roll: UInt64(Date().timeIntervalSince1970 * 10))
         request.isLoose = isLoose
         request.hasSubject = hasSubject
-        request.isWhole = source != nil || !wish.facts.isEmpty
+        request.isWhole = source != nil || !wish.isEmpty
         let wanted = request
         let builder = source.map { ids in SetBuilder(photos: scanner.photos(ids + seeds.filter { !ids.contains($0) })) } ?? self.builder(with: seeds)
         let built = await Task.detached(priority: .userInitiated, operation: { builder.build(wanted) }).value
         if Task.isCancelled { return nil }
         guard let built else {
             notFound = lens == .story && wish.isEmpty && source == nil ? "Curator needs a few days with \(count) or more photos for a story. Try fewer photos."
-                : !wish.isEmpty ? "The photos that fit those words don't look alike enough for a set. Try Story, which doesn't need them to."
+                : !wish.isEmpty ? "The photos that fit those words don't \(lens == .story ? "make a story" : "look alike enough for a set"). Try \(lens == .story ? "fewer" : "Story, which doesn't need them to, or other") words."
                 : seeds.isEmpty ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
                 : "Nothing else in your library goes with \(seeds.count == 1 ? "that photo" : "those photos") closely enough. Try another kind of match."
             return nil
@@ -253,11 +262,11 @@ final class AppModel {
     /// How well photos fit what was typed, and how many of them clearly show it.
     private func wishes(_ wish: Wish, among ids: [String]) async -> (scores: [String: Float], sure: Int) {
         guard !wish.isEmpty else { return ([:], 0) }
-        async let words = Task.detached { Meanings.of(wish.subjects + wish.avoided.flatMap { $0.split(separator: " ").map(String.init) }) }.value
+        async let words = Task.detached { Meanings.of(wish.subjects + wish.ruledOut.flatMap { $0.split(separator: " ").map(String.init) }) }.value
         async let read = Task.detached { wish.needsPhrase ? Topic.phrase(wish.phrase) : nil }.value
-        async let out = Task.detached { wish.avoided.compactMap { Topic.phrase($0) } }.value
+        async let out = Task.detached { wish.ruledOut.compactMap { Topic.phrase($0) } }.value
         let (meanings, phrase, against) = await (words, read, out)
-        if wish.needsPhrase || !wish.avoided.isEmpty {
+        if wish.needsPhrase || !wish.ruledOut.isEmpty {
             // What's in a photo is only known after the second pass, so the ones from the right time go first.
             let facts = wish.facts, known = traits, spots = scanner.spots
             let waiting = await Task.detached { ids.filter { id in known[id].map { !$0.isCurrent && (facts.isEmpty || facts.score($0, spot: spots[id], meanings: [:]) ?? 0 > 0) } ?? false } }.value
@@ -287,6 +296,10 @@ final class AppModel {
         guard saved.readyWeek != week else { return }
         while scanner.total == 0 || scanner.judged < min(scanner.total, 200) || isMaking { try? await Task.sleep(for: .seconds(1)); if Task.isCancelled || access == .denied { return } }
         await refill(week)
+        // Too little was known, so it tries again once everything has been looked at.
+        guard saved.readyWeek != week else { return }
+        while !scanner.isDone { try? await Task.sleep(for: .seconds(2)) }
+        await refill(week)
     }
 
     func newReady() { if getting == nil { getting = Task { await refill(WeeklySets.number(of: Date())); getting = nil } } }
@@ -308,7 +321,8 @@ final class AppModel {
             return made
         }.value
         for (set, _) in found { await scanner.detail(set.ids) }
-        if !found.isEmpty { saved.ready = found.map { make($0, lens: $1, format: .portrait) } }
+        guard !found.isEmpty else { return }
+        saved.ready = found.map { make($0, lens: $1, format: .portrait) }
         saved.readyWeek = week
         save()
     }
@@ -368,14 +382,18 @@ final class AppModel {
             let new = now.filter { !before.contains($0) }
             if !new.isEmpty { Task { await scanner.detail(new) } } // where to crop
         }
-        save()
+        saveSoon()
     }
 
     /// Puts a set back the way it was.
     func restore(_ set: PhotoSet) {
         guard let i = saved.sets.firstIndex(where: { $0.id == set.id }) else { return }
-        saved.sets[i] = set
-        save()
+        var old = set
+        // Undo is for the photos and the style. What was saved and posted stays true.
+        old.isCounted = saved.sets[i].isCounted
+        old.posted = saved.sets[i].posted
+        saved.sets[i] = old
+        saveSoon()
     }
 
     func delete(_ id: UUID) {

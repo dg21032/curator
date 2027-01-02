@@ -108,6 +108,6 @@ struct FeedView: View {
     }
 
     private func tile(_ id: String, _ set: PhotoSet? = nil) -> some View {
-        Color.clear.aspectRatio(0.75, contentMode: .fit).overlay { Photo(id: id, format: .tall, side: 420, styling: set.map { model.styling(for: id, in: $0) }) }.clipped().contentShape(.rect)
+        Color.clear.aspectRatio(0.75, contentMode: .fit).overlay { Photo(id: id, format: .tall, side: 420, styling: set.map { model.styling(for: id, in: $0) }, framing: set?.format == .tall ? set?.frames?[id] : nil) }.clipped().contentShape(.rect)
     }
 }

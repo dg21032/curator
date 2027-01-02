@@ -17,6 +17,8 @@ final class EditorState {
     var showsAll = true
     var selected: String?
     var isComparing = false
+    /// The look while a ruler is moving. It becomes the set's own when the finger leaves.
+    var live: Look?
     var adjustment = Adjustment.match
     /// The next best photos for this set, a handful at a time.
     private(set) var spares: [String] = []

@@ -168,6 +168,9 @@ public final class Atlas: Sendable {
 
     // MARK: From words to a place
 
+    /// Even a small one, so its name isn't taken for a slip.
+    func hasTown(_ name: String) -> Bool { byName[Self.plain(name)] != nil || countryNames[Self.plain(name)] != nil || regionNames[Self.plain(name)] != nil }
+
     /// Takes the places out of what somebody typed. `here` is where their photos are, which decides between towns with the
     /// same name, and whether an ordinary word like "nice" or "bath" means a town at all.
     public func places(in words: [String], here: Set<Spot>) -> (places: [NamedPlace], rest: [String]) {

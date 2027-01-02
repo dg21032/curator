@@ -53,11 +53,14 @@ struct Ruler: View {
     let name: String
     @Binding var value: Float
     let range: ClosedRange<Float>
-    var began: () -> Void = {}
+    /// Once, when the finger leaves.
+    var ended: () -> Void = {}
     @State private var start: Float?
+    @GestureState private var isTouching = false
 
     private var zero: CGFloat { CGFloat((0 - range.lowerBound) / (range.upperBound - range.lowerBound)) }
     private var place: CGFloat { CGFloat((value - range.lowerBound) / (range.upperBound - range.lowerBound)) }
+    private func finish() { if start != nil { start = nil; ended() } }
     private var number: Int { Int((value * 100).rounded()) }
 
     var body: some View {
@@ -80,13 +83,14 @@ struct Ruler: View {
                     Rectangle().fill(value == 0 ? Kit.bone : Kit.signal).frame(width: 3, height: 36).offset(x: place * w - 1.5)
                 }
                 .contentShape(.rect)
-                .gesture(DragGesture(minimumDistance: 2).onChanged { drag in
-                    if start == nil { start = value; began() }
+                .gesture(DragGesture(minimumDistance: 2).updating($isTouching) { _, on, _ in on = true }.onChanged { drag in
+                    if start == nil { start = value }
                     let moved = (start ?? 0) + Float(drag.translation.width / max(w, 1)) * (range.upperBound - range.lowerBound)
                     // Zero holds on a little, because it's where most people want to be.
                     value = abs(moved) < 0.025 ? 0 : min(max(moved, range.lowerBound), range.upperBound)
-                }.onEnded { _ in start = nil })
-                .simultaneousGesture(TapGesture(count: 2).onEnded { if value != 0 { began(); value = 0 } })
+                }.onEnded { _ in finish() })
+                .simultaneousGesture(TapGesture(count: 2).onEnded { if value != 0 { value = 0; ended() } })
+                .onChange(of: isTouching) { _, on in if !on { Task { @MainActor in try? await Task.sleep(for: .seconds(0.1)); if !isTouching { finish() } } } }
             }
             .frame(height: 36)
         }
@@ -95,8 +99,8 @@ struct Ruler: View {
         .accessibilityLabel(name)
         .accessibilityValue("\(number)")
         .accessibilityAdjustableAction { way in
-            began()
             value = min(max(value + (way == .increment ? 0.05 : -0.05), range.lowerBound), range.upperBound)
+            ended()
         }
         .accessibilityIdentifier("ruler-\(name)")
     }

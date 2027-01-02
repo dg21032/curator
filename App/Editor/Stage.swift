@@ -9,7 +9,8 @@ struct Stage: View {
     let state: EditorState
     let edit: ((inout PhotoSet) -> Void) -> Void
     @State private var image: UIImage?
-    @State private var styled: UIImage?
+    @State private var styler = Restyler()
+    @GestureState private var isTouching = false
     /// The crop while it's being moved. Saved when the fingers leave.
     @State private var live: Framing?
     @State private var start: Framing?
@@ -22,7 +23,7 @@ struct Stage: View {
 
     var body: some View {
         GeometryReader { space in
-            let picture = state.isComparing ? image : styled ?? image
+            let picture = state.isComparing ? image : styler.picture ?? image
             let whole = image?.size ?? CGSize(width: 4, height: 5)
             let aspect = set.format.aspect ?? Double(whole.width / whole.height)
             let w = min(space.size.width, space.size.height * aspect), h = w / aspect
@@ -48,12 +49,14 @@ struct Stage: View {
             .onLongPressGesture(minimumDuration: 60, maximumDistance: 8) {} onPressingChanged: { if state.tool == .style { state.isComparing = $0 } }
         }
         .task(id: id) {
-            live = nil; start = nil
-            styled = nil; image = nil
-            image = await Library.picture(id, side: 1300)
-            await restyle()
+            live = nil; start = nil; image = nil
+            let found = await Library.picture(id, side: 1300)
+            if !Task.isCancelled { image = found }
         }
-        .task(id: styling) { await restyle() }
+        .onChange(of: styling) { _, new in styler.show(image, new) }
+        .onChange(of: image) { _, new in styler.show(new, styling) }
+        // A drag that iOS took away never ends, and its crop was never saved.
+        .onChange(of: isTouching) { _, on in if !on { Task { @MainActor in try? await Task.sleep(for: .seconds(0.1)); if !isTouching { reset() } } } }
         .accessibilityElement()
         .accessibilityLabel("Photo \((set.photos.firstIndex(of: id) ?? 0) + 1) of \(set.photos.count)")
         .accessibilityAddTraits(.isImage)
@@ -71,17 +74,11 @@ struct Stage: View {
         }
     }
 
-    private func restyle() async {
-        guard let image else { return }
-        let styling = self.styling
-        guard !styling.isPlain else { styled = nil; return }
-        let made = await Task.detached(priority: .userInitiated) { Renderer.preview(image, styling) }.value
-        if !Task.isCancelled { styled = made }
-    }
+    private func reset() { start = nil; live = nil; scale = 1; drag = .zero }
 
     private func move(_ size: CGSize, aspect: Double) -> some Gesture {
-        SimultaneousGesture(DragGesture(minimumDistance: 4), MagnifyGesture()).onChanged { both in
-            guard isCropping else { return }
+        SimultaneousGesture(DragGesture(minimumDistance: 4), MagnifyGesture()).updating($isTouching) { _, on, _ in on = true }.onChanged { both in
+            guard isCropping, image != nil else { return }
             if start == nil { start = framing }
             drag = both.first?.translation ?? drag
             scale = both.second.map { Double($0.magnification) } ?? scale
@@ -92,7 +89,7 @@ struct Stage: View {
             } else if let way = both.first?.translation.width, abs(way) > 36 {
                 step(way < 0 ? 1 : -1)
             }
-            start = nil; live = nil; scale = 1; drag = .zero
+            reset()
         }
     }
 

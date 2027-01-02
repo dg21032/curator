@@ -61,7 +61,11 @@ struct StylePanel: View {
     let showsAll: Bool
 
     private func value(_ one: EditorState.Adjustment) -> Binding<Float> {
-        Binding(get: { set.style[keyPath: one.path] }, set: { new in model.change(set.id) { $0.style[keyPath: one.path] = new } })
+        Binding(get: { set.style[keyPath: one.path] }, set: { new in
+            var look = state.live ?? set.style
+            look[keyPath: one.path] = new
+            state.live = look
+        })
     }
 
     var body: some View {
@@ -93,7 +97,11 @@ struct StylePanel: View {
     }
 
     private func ruler(_ one: EditorState.Adjustment) -> some View {
-        Ruler(name: one.rawValue.capitalized, value: value(one), range: one.range) { state.remember(set) }
+        Ruler(name: one.rawValue.capitalized, value: value(one), range: one.range) {
+            guard let look = state.live else { return }
+            state.live = nil
+            edit { $0.style = look }
+        }
     }
 }
 
@@ -233,6 +241,12 @@ struct SoundPanel: View {
 
 struct ShareSheet: UIViewControllerRepresentable {
     let files: [URL]
-    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: files, applicationActivities: nil) }
+    /// Only when they really went somewhere.
+    var shared: () -> Void
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, isDone, _, _ in if isDone { shared() } }
+        return sheet
+    }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

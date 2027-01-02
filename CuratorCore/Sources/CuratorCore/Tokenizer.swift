@@ -34,6 +34,8 @@ public final class Tokenizer: Sendable {
     public func corrected(_ word: String) -> String? {
         let c = Array(word)
         guard c.count >= 5, rank(word) == nil, c.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        // "Poodles" isn't in the list, and "poodle" is.
+        for (ending, other) in [("s", ""), ("es", ""), ("ies", "y")] where word.hasSuffix(ending) { if rank(word.dropLast(ending.count) + other) != nil { return nil } }
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
         var best: (word: String, rank: Int)?
         func look(_ letters: [Character]) {

@@ -1,6 +1,31 @@
 import CuratorCore
 import SwiftUI
 
+/// Styles a picture away from the main thread, one at a time. When the style changes in the meantime, only the newest counts.
+@MainActor
+@Observable
+final class Restyler {
+    private(set) var picture: UIImage?
+    @ObservationIgnored private var image: UIImage?
+    @ObservationIgnored private var wanted: Styling?
+    @ObservationIgnored private var isBusy = false
+
+    func show(_ image: UIImage?, _ styling: Styling?) {
+        self.image = image
+        wanted = styling
+        guard !isBusy else { return }
+        isBusy = true
+        Task {
+            while true {
+                let image = self.image, styling = wanted
+                if let image, let styling, !styling.isPlain { picture = await Task.detached(priority: .userInitiated) { Renderer.preview(image, styling) }.value } else { picture = nil }
+                if image === self.image, styling == wanted { break }
+            }
+            isBusy = false
+        }
+    }
+}
+
 /// One photo, cropped and edited the way it will be exported.
 struct Photo: View {
     @Environment(AppModel.self) private var model
@@ -11,7 +36,7 @@ struct Photo: View {
     /// Where it's cropped, if somebody moved it.
     var framing: Framing?
     @State private var image: UIImage?
-    @State private var shown: UIImage?
+    @State private var styler = Restyler()
     @State private var isMissing = false
     /// A copy, because reading the model while drawing would redraw every photo for each batch of the scan.
     @State private var traits: PhotoTraits?
@@ -25,7 +50,7 @@ struct Photo: View {
 
     var body: some View {
         Rectangle().fill(placeholder).overlay {
-            if let picture = shown ?? image { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) }
+            if let picture = styler.picture ?? image { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) }
             if isMissing { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(Color.quiet) }
         }
         .clipped()
@@ -34,7 +59,8 @@ struct Photo: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isImage)
         .task(id: key) { await load() }
-        .task(id: styling) { await edit(after: 0.06) }
+        .onChange(of: styling) { _, new in styler.show(image, new) }
+        .onChange(of: image) { _, new in styler.show(new, styling) }
     }
 
     /// The photo's own main color until it loads.
@@ -48,8 +74,11 @@ struct Photo: View {
     private var key: String { "\(id)|\(format.rawValue)|\(Int(side))" + (framing.map { "|\($0.x),\($0.y),\($0.zoom)" } ?? "") }
 
     private func load() async {
-        let key = self.key as NSString
+        await model.scanner.load()
+        if Task.isCancelled { return }
         traits = model.traits[id]
+        let place = framing ?? Framing(x: Double(traits?.focusX ?? 0.5), y: Double(traits?.focusY ?? 0.5))
+        let key = "\(id)|\(format.rawValue)|\(Int(side))|\(place.x),\(place.y),\(place.zoom)|\(traits?.modified?.timeIntervalSince1970 ?? 0)" as NSString
         if let ready = Self.cache.object(forKey: key) {
             image = ready
         } else {
@@ -57,22 +86,12 @@ struct Photo: View {
                 if !Task.isCancelled { isMissing = image == nil }
                 return
             }
-            let place = framing ?? Framing(x: Double(traits?.focusX ?? 0.5), y: Double(traits?.focusY ?? 0.5)), format = self.format
+            let format = self.format
             let cropped = await Task.detached { Self.crop(found, to: format, place) }.value
             Self.cache.setObject(cropped, forKey: key, cost: Int(cropped.size.width * cropped.scale * cropped.size.height * cropped.scale) * 4)
             withAnimation(still || image != nil ? nil : .easeOut(duration: 0.18)) { image = cropped }
         }
         isMissing = false
-        await edit()
-    }
-
-    /// Waits a moment while a control is moving, so a board full of photos doesn't redo each step.
-    private func edit(after seconds: Double = 0) async {
-        guard let image, let styling, !styling.isPlain else { shown = nil; return }
-        if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
-        guard !Task.isCancelled else { return }
-        let made = await Task.detached { Renderer.preview(image, styling) }.value
-        if !Task.isCancelled { shown = made }
     }
 
     nonisolated private static func crop(_ image: UIImage, to format: Format, _ f: Framing) -> UIImage {

@@ -35,6 +35,13 @@ public struct Wish: Sendable, Equatable {
     public private(set) var wantsPeople = false
     /// What must not be in the photo: "beach without people".
     public private(set) var avoided: [String] = []
+    /// The part of that only a model can see. The rest is measured or known.
+    public private(set) var ruledOut: [String] = []
+    private var notPlaces: [NamedPlace] = []
+    private var notLight: [Light] = []
+    private var notColors: [String] = []
+    private var notHours: Set<Int> = []
+    private var notMonths: Set<Int> = []
     /// Something was typed, and none of it means anything here.
     public private(set) var isUnclear = false
     /// Words in an alphabet the phrase model can't read.
@@ -52,13 +59,14 @@ public struct Wish: Sendable, Equatable {
 
     /// `here` is where the person's photos were taken. It helps tell places from ordinary words.
     public init(_ text: String, here: Set<Spot> = [], now: Date = Date(), calendar: Calendar = .current) {
-        let raw = text.lowercased().replacingOccurrences(of: "’", with: "'").split { !($0.isLetter || $0.isNumber || $0 == "'") }.map(String.init)
+        let raw = Self.tokens(text)
         var (kept, without) = Self.split(raw)
         avoided = without
+        for one in without { rule(out: one, here: here) }
         kept = Self.joined(kept)
         var (found, left) = Atlas.shared.places(in: kept, here: here)
         // Anything that isn't a word or a place may be a slip: "sunest", "itlay".
-        let fixes = Dictionary(left.compactMap { word in Self.isKnown(word) ? nil : Tokenizer.shared.corrected(word).map { (word, $0) } }, uniquingKeysWith: { first, _ in first })
+        let fixes = Dictionary(left.compactMap { word in Self.isKnown(word) || Atlas.shared.hasTown(word) ? nil : Tokenizer.shared.corrected(word).map { (word, $0) } }, uniquingKeysWith: { first, _ in first })
         if !fixes.isEmpty {
             kept = kept.map { fixes[$0] ?? $0 }
             (found, left) = Atlas.shared.places(in: kept, here: here)
@@ -114,7 +122,7 @@ public struct Wish: Sendable, Equatable {
             else if let l = Self.lights[word] { if !light.contains(l) { light.append(l) } }
             else if let color = Self.colors[word] { if !colors.contains(color) { colors.append(color) } }
             else if Self.people.contains(word) { wantsPeople = true; if !subjects.contains(word) { subjects.append(word) } }
-            else if word.count > 1 || !word.allSatisfy(\.isASCII), !Self.small.contains(word), !Self.filler.contains(word), !subjects.contains(word) { subjects.append(word) }
+            else if Int(word) == nil, word.count > 1 || !word.allSatisfy(\.isASCII), !Self.small.contains(word), !Self.filler.contains(word), !subjects.contains(word) { subjects.append(word) }
         }
         // "Me" and "us" are for whoever is in the picture.
         if wantsPeople, phrase.isEmpty { phrase = "a person" }
@@ -124,31 +132,88 @@ public struct Wish: Sendable, Equatable {
 
     // MARK: Reading
 
-    /// Everything after "no", "not" or "without", up to a word that starts something else.
+    /// Words in lower case, with a comma for whatever ends a thought.
+    private static func tokens(_ text: String) -> [String] {
+        var all: [String] = [], word = ""
+        // "US" in capitals is a country, and "us" is people.
+        let isShouting = text == text.uppercased()
+        func close() {
+            guard !word.isEmpty else { return }
+            let low = word.lowercased()
+            all.append(low == "us" && ((word == "US" && !isShouting) || all.last == "the") ? "usa" : low)
+            word = ""
+        }
+        for c in text.replacingOccurrences(of: "’", with: "'") {
+            if c.isLetter || c.isNumber || c == "'" { word.append(c); continue }
+            close()
+            if ",.;!?\n".contains(c), all.last != "," { all.append(",") }
+        }
+        close()
+        // Three words that are one thing, and two that are a "no".
+        var joined: [String] = [], i = 0
+        while i < all.count {
+            if i + 2 < all.count, all[i] == "black", all[i + 1] == "and", all[i + 2] == "white" { joined.append("black and white"); i += 3 }
+            else if i + 1 < all.count, ["anything", "everything", "all"].contains(all[i]), all[i + 1] == "but" { joined.append("without"); i += 2 }
+            else { joined.append(all[i]); i += 1 }
+        }
+        return joined
+    }
+
+    /// Takes out what somebody doesn't want. "No" and "without" reach to the end of the thought. "Not" takes one word,
+    /// because "not blurry dog photos" still wants dogs, unless a place or time follows: "not in France".
     private static func split(_ typed: [String]) -> (kept: [String], avoided: [String]) {
-        var kept: [String] = [], avoided: [String] = [], now: [String] = [], isOut = false
+        enum Reach { case none, word, phrase }
+        var kept: [String] = [], avoided: [String] = [], now: [String] = [], reach = Reach.none
+        let pointing: Set<String> = ["in", "at", "on", "from", "during", "by"], stops: Set<String> = ["with", "but", "last", "this", ","]
         func close() { if !now.isEmpty { avoided.append(now.joined(separator: " ")); now = [] } }
         for word in typed {
-            if ["no", "not", "without", "except", "excluding", "minus", "non"].contains(word) { close(); isOut = true; continue }
-            if isOut {
-                if ["in", "at", "on", "with", "but", "from", "during", "by", "last", "this"].contains(word) { close(); isOut = false }
-                else if ["and", "or", "any"].contains(word) { close(); continue }
-                else if ["just", "only", "too", "very", "the", "a", "an", "my"].contains(word) { continue }
-                else { now.append(word); continue }
+            if ["no", "without", "except", "excluding", "minus"].contains(word) { close(); reach = .phrase; continue }
+            if ["not", "non"].contains(word) { close(); reach = .word; continue }
+            if reach != .none {
+                if ["just", "only", "too", "very", "so", "really", "that", "the", "a", "an", "my", "any"].contains(word) { continue }
+                if pointing.contains(word), now.isEmpty { reach = .phrase; continue }
+                if stops.contains(word) || pointing.contains(word) { close(); reach = .none }
+                else if ["and", "or"].contains(word) { close(); continue }
+                else {
+                    now.append(word)
+                    if reach == .word { close(); reach = .none }
+                    continue
+                }
             }
-            kept.append(word)
+            if word != "," { kept += word.split(separator: " ").map(String.init) }
         }
         close()
         return (kept, avoided)
+    }
+
+    private mutating func rule(out text: String, here: Set<Spot>) {
+        let words = text.split(separator: " ").map(String.init).filter { !Self.filler.contains($0) || $0 == "people" }
+        let (places, rest) = Atlas.shared.places(in: words, here: here)
+        if !places.isEmpty, rest.isEmpty { notPlaces += places; return }
+        if text == "black and white" || text == "monochrome" { notLight.append(.mono); return }
+        if words.count == 1, let word = words.first {
+            if let l = Self.lights[word] { notLight.append(l); return }
+            if let c = Self.colors[word] { notColors.append(c); return }
+            if let t = Self.times.first(where: { $0.0 == word }) { notHours.formUnion(t.2); return }
+            if let m = Self.months.firstIndex(of: word) { notMonths.insert(m + 1); return }
+            if let season = Self.seasons.first(where: { $0.name == word }) { notMonths.formUnion(season.months); return }
+        }
+        if !words.isEmpty { ruledOut.append(words.joined(separator: " ")) }
     }
 
     /// "French bulldog" isn't a bulldog in France, so the two words stay together and out of the places.
     private static func joined(_ words: [String]) -> [String] {
         var all: [String] = [], i = 0
         while i < words.count {
-            if i + 1 < words.count, things.contains(words[i + 1]), words[i].count > 4, ["an", "sh", "se", "ch", "ek", "ss", "ic"].contains(where: words[i].hasSuffix) {
+            let isPointed = i > 0 && ["in", "at", "from", "to", "near", "around"].contains(words[i - 1])
+            let isFollowed = i + 1 < words.count && !small.contains(words[i + 1]) && !padding.contains(words[i + 1]) && lights[words[i + 1]] == nil && weathers[words[i + 1]] == nil && Int(words[i + 1]) == nil && !["travel", "summer", "winter", "spring", "fall", "autumn"].contains(words[i + 1]) && !months.contains(words[i + 1])
+            if !isPointed, isFollowed, (things.contains(words[i + 1]) && words[i].count > 4 && ["an", "sh", "se", "ch", "ek", "ss", "ic"].contains(where: words[i].hasSuffix))
+                || (breeds.contains(words[i + 1]) && !colors.keys.contains(words[i])) || alsoThings.contains(words[i]) {
                 all.append(words[i] + " " + words[i + 1])
                 i += 2
+            } else if !isPointed, words[i] == "turkey", let last = all.last, !small.contains(last), !padding.contains(last) {
+                all[all.count - 1] = last + " turkey" // the one on the table
+                i += 1
             } else {
                 all.append(words[i])
                 i += 1
@@ -156,6 +221,9 @@ public struct Wish: Sendable, Equatable {
         }
         return all
     }
+    private static let breeds: Set<String> = ["terrier", "terriers", "bulldog", "bulldogs", "shepherd", "shepherds", "pig", "pigs", "retriever", "retrievers", "coon", "sneakers"]
+    /// Places that are also things when a noun follows: china plates, jordan shoes.
+    private static let alsoThings: Set<String> = ["china", "jordan", "jordans", "guinea", "turkey", "panama", "cologne"]
     private static let things: Set<String> = ["bulldog", "bulldogs", "shepherd", "shepherds", "terrier", "terriers", "husky", "huskies", "greyhound", "spaniel", "mastiff", "setter", "pointer", "collie", "shorthair", "cat", "cats", "dog", "dogs", "fries", "toast", "press", "pastry", "pastries", "bread", "pizza", "pasta", "coffee", "breakfast", "food", "cuisine", "restaurant", "garden", "maple", "flag", "ivy", "muffin", "doors", "windows", "guitar", "rug", "porcelain", "tea"]
 
     private static func isKnown(_ word: String) -> Bool {
@@ -183,6 +251,12 @@ public struct Wish: Sendable, Equatable {
             ("this weekend", weekend(saturday)), ("last weekend", weekend(isWeekend ? back(.day, 7, from: saturday) : saturday)), ("this week", whole(.weekOfYear, 0)), ("last week", whole(.weekOfYear, 1)),
             ("this month", whole(.month, 0)), ("last month", whole(.month, 1)), ("recent", DateInterval(start: back(.day, 30, from: today), end: end)), ("recently", DateInterval(start: back(.day, 30, from: today), end: end)), ("latest", DateInterval(start: back(.day, 30, from: today), end: end)),
         ]
+        // "3 days ago".
+        let typed = all.split(separator: " ").map(String.init), many = ["a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6]
+        if let i = typed.firstIndex(of: "ago"), i >= 2, let n = Int(typed[i - 2]) ?? many[typed[i - 2]], (1...60).contains(n) {
+            let parts: [String: Calendar.Component] = ["day": .day, "days": .day, "week": .weekOfYear, "weeks": .weekOfYear, "month": .month, "months": .month, "year": .year, "years": .year]
+            if let part = parts[typed[i - 1]], let one = whole(part, n) { return (typed[i - 2...i].joined(separator: " "), one) }
+        }
         for (phrase, days) in fixed where all.contains(" \(phrase) ") { if let days { return (phrase, days) } }
         // "Past 10 days", "last two weeks".
         let words = all.split(separator: " ").map(String.init), counts = ["two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "few": 3]
@@ -261,7 +335,13 @@ public struct Wish: Sendable, Equatable {
         }
         if !avoided.isEmpty {
             if against ?? 0 > 0.4 { return 0 }
-            for word in avoided.flatMap({ $0.split(separator: " ").map(String.init) }) {
+            if let spot, notPlaces.contains(where: { $0.contains(spot) }) { return 0 }
+            if notLight.contains(where: { Self.fit($0, photo.grade) > 0.6 }) || notColors.contains(where: { Self.fit($0, photo.palette) > 0.5 }) { return 0 }
+            if let date = photo.date, !notHours.isEmpty || !notMonths.isEmpty {
+                let parts = calendar.dateComponents([.hour, .month], from: date)
+                if notHours.contains(parts.hour ?? -1) || notMonths.contains(parts.month ?? -1) { return 0 }
+            }
+            for word in ruledOut.flatMap({ $0.split(separator: " ").map(String.init) }) {
                 if photo.labels.contains(where: { meanings[word]?[$0] ?? 0 > 0.7 || $0 == word }) { return 0 }
                 if Self.people.contains(word), photo.faces > 0 || photo.labels.contains(where: ["people", "adult", "child", "crowd"].contains) { return 0 }
             }
@@ -388,6 +468,6 @@ public struct Wish: Sendable, Equatable {
     private static let filler: Set<String> = [
         "the", "and", "with", "from", "for", "that", "this", "some", "photo", "photos", "picture", "pictures", "pics", "shots", "shot", "images", "image", "set", "vibe", "vibes", "vibey", "feel", "feeling", "look", "looks", "looking", "aesthetic", "mood",
         "style", "tone", "tones", "toned", "color", "colors", "colour", "colours", "like", "want", "give", "make", "post", "carousel", "instagram", "where", "when", "are", "have", "has", "very", "really", "kind", "type", "lots", "all", "only", "just", "not", "nice", "good", "best", "cool-looking",
-        "last", "hour", "time", "taken", "please", "something", "mostly", "high", "low", "but", "into", "over", "about", "around", "near", "one", "two", "any", "more", "in", "at", "on", "to", "day", "days", "trip", "trips", "travel", "vacation", "holiday", "weather", "while", "during",
+        "last", "hour", "time", "taken", "please", "something", "mostly", "high", "low", "but", "into", "over", "about", "around", "near", "one", "two", "any", "more", "in", "at", "on", "to", "day", "days", "trip", "trips", "travel", "vacation", "holiday", "weather", "while", "during", "ago", "past", "recent", "top", "beautiful", "pretty", "great", "favorite", "favourite", "favorites",
     ]
 }

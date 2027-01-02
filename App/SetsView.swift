@@ -158,7 +158,7 @@ struct SetCard: View {
             let w = (space.size.width - big - gap * CGFloat(columns)) / CGFloat(columns)
             let h = rest.count == 1 ? space.size.height : (space.size.height - gap) / 2
             HStack(spacing: gap) {
-                if let first = ids.first { Photo(id: first, format: .portrait, side: 900).frame(width: big, height: space.size.height).clipped() }
+                if let first = ids.first { Photo(id: first, format: .portrait, side: 900, framing: set.format == .portrait ? set.frames?[first] : nil).frame(width: big, height: space.size.height).clipped() }
                 ForEach(0..<columns, id: \.self) { c in
                     VStack(spacing: gap) {
                         ForEach(Array(stride(from: c, to: rest.count, by: columns)), id: \.self) { i in

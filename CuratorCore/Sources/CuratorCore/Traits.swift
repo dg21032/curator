@@ -95,7 +95,7 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
 
     /// Level 1 adds what the photo shows and how good it is. Every photo gets this, in the second pass.
     public var isJudged: Bool { (level ?? 2) >= 1 }
-    public var isCurrent: Bool { isJudged && reading == Self.reading }
+    public var isCurrent: Bool { isJudged && reading == Self.reading && topic != nil }
     /// Level 2 adds faces and where to crop. Only photos in a set need it.
     public var isDetailed: Bool { (level ?? 2) >= 2 }
 

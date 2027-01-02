@@ -29,9 +29,9 @@ enum Story {
         guard let first = dated.compactMap(\.date).min(), let last = dated.compactMap(\.date).max() else { return nil }
         let share = max(last.timeIntervalSince(first) / Double(count), 600)
         func worth(_ p: PhotoTraits) -> Float { 0.7 * p.quality + 0.8 * (wished[p.id] ?? 0) + (p.faces > 0 ? 0.05 : 0) }
-        var set = seeds.filter { $0.date != nil }
+        var set = seeds
         var rest = dated.filter { p in !set.contains { isRepeat($0, p) } }.map { p in
-            (photo: p, like: set.map { Similarity.content($0, p) }.max() ?? 0, near: set.map { abs($0.date!.timeIntervalSince(p.date!)) }.min() ?? .infinity)
+            (photo: p, like: set.map { Similarity.content($0, p) }.max() ?? 0, near: set.compactMap { $0.date.map { abs($0.timeIntervalSince(p.date!)) } }.min() ?? .infinity)
         }
         while set.count < count, !rest.isEmpty {
             func score(_ r: (photo: PhotoTraits, like: Float, near: TimeInterval)) -> Float { worth(r.photo) - 0.9 * r.like + 0.8 * Float(min(r.near / share, 1)) }
@@ -44,6 +44,6 @@ enum Story {
                 rest[k].near = min(rest[k].near, abs(pick.date!.timeIntervalSince(rest[k].photo.date!)))
             }
         }
-        return set.count >= SetBuilder.smallest ? set.sorted { ($0.date!, $0.id) < ($1.date!, $1.id) } : nil
+        return set.count >= SetBuilder.smallest ? set.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } : nil
     }
 }

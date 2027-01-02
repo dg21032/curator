@@ -516,6 +516,21 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(wish("not people").score(crowd, meanings: [:]), 0); XCTAssertEqual(wish("not people").score(empty, meanings: [:]), 1)
         XCTAssertEqual(wish("not people").score(empty, against: 0.8, meanings: [:]), 0)
 
+        // "No" stops at a comma, and "not" takes one word.
+        XCTAssertEqual(wish("no people, beach at sunset").avoided, ["people"]); XCTAssertEqual(wish("no people, beach at sunset").subjects, ["beach"])
+        XCTAssertEqual(wish("not blurry dog photos").avoided, ["blurry"]); XCTAssertEqual(wish("not blurry dog photos").phrase, "dog")
+        XCTAssertEqual(wish("not too dark beach photos").subjects, ["beach"]); XCTAssertEqual(wish("not too dark beach photos").ruledOut, [])
+        XCTAssertEqual(wish("photos not in France").places, []); XCTAssertEqual(wish("anything but people").avoided, ["people"]); XCTAssertEqual(wish("not at night").hours, [])
+        let mono = photo("m", pixels(0.8, 0.8, 0.8)), colored = photo("c", pixels(0.9, 0.5, 0.2))
+        XCTAssertEqual(wish("not in black and white").score(mono, meanings: [:]), 0); XCTAssertEqual(wish("not in black and white").score(colored, meanings: [:]), 1); XCTAssertEqual(wish("not in black and white").light, [])
+        XCTAssertEqual(wish("black and white").light, [.mono])
+        XCTAssertEqual(wish("not in France").score(colored, spot: at(48.85, 2.3), meanings: [:]), 0); XCTAssertEqual(wish("not in France").score(colored, spot: at(40.7, -74), meanings: [:]), 1)
+        // Right words stay as they are.
+        for word in ["poodles", "peonies", "macarons", "puddles", "canoes", "saris"] { XCTAssertEqual(wish(word).phrase, word) }
+        for (text, thing) in [("thanksgiving turkey", "thanksgiving turkey"), ("china plates", "china plates"), ("boston terrier", "boston terrier"), ("guinea pig", "guinea pig")] { XCTAssertEqual(wish(text).places, [], text); XCTAssertEqual(wish(text).phrase, thing) }
+        XCTAssertEqual(wish("turkey").places.count, 1); XCTAssertEqual(wish("china last summer").places.count, 1); XCTAssertEqual(wish("sunset in turkey").places.count, 1)
+        XCTAssertFalse(wish("road trip in the US").wantsPeople); XCTAssertEqual(wish("road trip in the US").places.map(\.name), ["USA"])
+        XCTAssertEqual(wish("10 best sunsets").subjects.contains("10"), false); XCTAssertEqual(wish("3 days ago").span?.start, day(2026, 12, 29)); XCTAssertEqual(wish("3 days ago").subjects, [])
         XCTAssertEqual(wish("sunest in itlay").places.map(\.name), ["Italy"]); XCTAssertEqual(wish("sunest in itlay").timeName, "sunset")
         XCTAssertEqual(wish("chirstmas").phrase, "christmas"); XCTAssertEqual(wish("beech").phrase, "beech"); XCTAssertEqual(wish("lofoten").places.count + wish("lofoten").subjects.count, 1)
         XCTAssertEqual(wish("french bulldog").places, []); XCTAssertEqual(wish("french bulldog").phrase, "french bulldog")
@@ -566,6 +581,14 @@ final class CoreTests: XCTestCase {
         let other = builder.alternatives(for: set.ids[0], in: set.ids, lens: .story, excluded: [])
         XCTAssertFalse(other.isEmpty); XCTAssertTrue(other.allSatisfy { $0.id.hasPrefix("day") })
         XCTAssertEqual(Words.title(for: set.ids.compactMap { builder[$0] }, lens: .story, calendar: newYork).contains(","), false)
+    }
+
+    func testAStoryCanBeAboutOneThing() {
+        var all = library(), scores: [String: Float] = [:]
+        for i in 0..<9 { all.append(photo("dog\(i)", pixels(0.3 + Float(i) * 0.07, 0.5, 0.4), day: Double(i) * 40, content: subject(7000 + i))); scores["dog\(i)"] = 0.9 }
+        var request = SetRequest(lens: .story, count: 10, wished: scores)
+        request.isWhole = true; request.hasSubject = true
+        XCTAssertEqual(SetBuilder(photos: all).build(request)?.ids, (0..<9).map { "dog\($0)" })
     }
 
     func testAFewPhotosCanBeFinishedIntoASet() {

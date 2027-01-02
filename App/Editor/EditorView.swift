@@ -26,7 +26,15 @@ struct EditorView: View {
     enum Way: String { case save, share }
 
     var body: some View {
-        if let set = model.set(id) { page(set) } else { ContentUnavailableView("This set was deleted", systemImage: "square.stack") }
+        if let set = model.set(id) { page(shown(set)) } else { ContentUnavailableView("This set was deleted", systemImage: "square.stack") }
+    }
+
+    /// The set with whatever a finger is changing right now.
+    private func shown(_ set: PhotoSet) -> PhotoSet {
+        guard let live = state.live else { return set }
+        var set = set
+        set.style = live
+        return set
     }
 
     private func edit(_ change: (inout PhotoSet) -> Void) {
@@ -70,12 +78,12 @@ struct EditorView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar { bar(set) }
         .task(id: Set(set.photos)) { await state.findSpares(set, model) }
-        .onChange(of: room) { state.drag = nil }
+        .onChange(of: room) { state.drag = nil; state.live = nil }
         .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
         .onChange(of: state.tool) { state.isComparing = false; if state.tool != .sound { state.songs.stop() } }
         .onDisappear { state.songs.stop() }
         .sheet(item: $around) { MakeSetView(seeds: $0.ids, lens: $0.lens) }
-        .sheet(item: $sharing) { ShareSheet(files: $0.files) }
+        .sheet(item: $sharing) { ShareSheet(files: $0.files) { model.exported(id) } }
         .confirmationDialog("Delete this set?", isPresented: $isDeleting, titleVisibility: .visible) { Button("Delete set", role: .destructive) { model.delete(id) } } message: { Text("Your photos stay in your library.") }
         .alert("^[\(gone.count) photo](inflect: true) can't be found", isPresented: Binding(get: { !gone.isEmpty }, set: { if !$0 { gone = [] } })) {
             let missing = gone
@@ -271,7 +279,7 @@ struct EditorView: View {
                 model.problem = "\(set.photos.count - files.count) of \(set.photos.count) photos couldn't be opened. They may still be in iCloud. Check your connection and try again."
                 return
             }
-            if way == .share { sharing = Shared(files: files); model.exported(id); return }
+            if way == .share { sharing = Shared(files: files); return }
             do { try await Library.save(files); model.exported(id); isSaved = true } catch { model.problem = "The photos couldn't be saved. \(error.localizedDescription)" }
         }
     }
