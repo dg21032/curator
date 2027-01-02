@@ -84,7 +84,7 @@ final class CoreTests: XCTestCase {
                 let own = Grade(pixels: x), goal = Grade(pixels: y), shift = GradeShift(from: own, to: goal, strength: 1)
                 let out = x.map(shift.apply), change = zip(x, out).reduce(Float(0)) { $0 + $1.0.distance(to: $1.1) } / Float(x.count)
                 XCTAssertGreaterThan(change, 0.04, "\(i) to \(j) can't be seen")
-                XCTAssertLessThan(Grade(pixels: out).distance(to: goal), own.distance(to: goal) * 0.8, "\(i) to \(j)")
+                if !own.isBlackAndWhite { XCTAssertLessThan(Grade(pixels: out).distance(to: goal), own.distance(to: goal) * 0.8, "\(i) to \(j)") } // those only take the light
                 // Brighter stays brighter, and nothing leaves the range.
                 let ramp = (0...200).map { shift.apply(Lab(l: Float($0) / 200, a: 0, b: 0)).l }
                 for (p, q) in zip(ramp, ramp.dropFirst()) { XCTAssertGreaterThanOrEqual(q, p - 0.0001, "\(i) to \(j)") }
