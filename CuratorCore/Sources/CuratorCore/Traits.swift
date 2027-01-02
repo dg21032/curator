@@ -15,6 +15,17 @@ public struct ContentPrint: Codable, Hashable, Sendable {
         guard length > 0 else { return nil }
     }
 
+    /// How close it is to a list of numbers that isn't shortened, such as a phrase.
+    public func cosine(_ values: [Float]) -> Float? {
+        guard bytes.count == values.count, length > 0 else { return nil }
+        var sum: Float = 0, size: Float = 0
+        bytes.withUnsafeBytes { raw in
+            let p = raw.bindMemory(to: Int8.self)
+            for i in 0..<p.count { sum += Float(p[i]) * values[i]; size += values[i] * values[i] }
+        }
+        return size > 0 ? sum / (length * size.squareRoot()) : nil
+    }
+
     /// 1 is the same picture and 0 is unrelated. Nil when the two came from different models.
     public func similarity(to other: ContentPrint) -> Float? {
         guard bytes.count == other.bytes.count, length > 0, other.length > 0 else { return nil }
@@ -50,6 +61,11 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
     public var focusY: Float
     /// How much has been measured. Nil in photos saved before this existed, which had everything.
     public var level: Int?
+    /// The photo as the phrase model sees it, to compare with words.
+    public var topic: ContentPrint?
+    /// Which version of the second pass measured it. Older ones are used until they're measured again.
+    public var reading: Int?
+    public static let reading = 2
     /// When the photo was last changed, to notice edits.
     public var modified: Date?
 
@@ -79,7 +95,8 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
 
     /// Level 1 adds what the photo shows and how good it is. Every photo gets this, in the second pass.
     public var isJudged: Bool { (level ?? 2) >= 1 }
-    /// Level 2 adds labels, faces and where to crop. Only photos in a set need it.
+    public var isCurrent: Bool { isJudged && reading == Self.reading }
+    /// Level 2 adds faces and where to crop. Only photos in a set need it.
     public var isDetailed: Bool { (level ?? 2) >= 2 }
 
     /// Takes a new look at an edited photo and keeps everything that an edit doesn't change.
@@ -95,7 +112,10 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
         content = twin.content
         quality = twin.quality - 0.01
         isUtility = twin.isUtility
-        level = 1
+        labels = twin.labels
+        topic = twin.topic
+        reading = twin.reading
+        level = max(level ?? 0, 1)
     }
 
     public func isTwin(of other: PhotoTraits) -> Bool {

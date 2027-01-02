@@ -32,6 +32,8 @@ public struct Wish: Sendable, Equatable {
     public private(set) var wantsPeople = false
     public private(set) var places: [NamedPlace] = []
     public private(set) var weather: [Weather] = []
+    /// What's left without places and dates, in the order it was typed, for the phrase model: "dog in the snow".
+    public private(set) var phrase = ""
     /// Words about what's in the photo.
     public private(set) var subjects: [String] = []
 
@@ -76,6 +78,7 @@ public struct Wish: Sendable, Equatable {
             months.insert(i + 1)
             monthName = month.capitalized
         }
+        phrase = Self.phrase(from: typed, without: Set(typed).subtracting(words).subtracting(Self.keep), places: places)
         for word in words {
             if let w = Self.weathers[word] { if !weather.contains(w) { weather.append(w) } }
             else if let n = Int(word), (1990...year + 1).contains(n) { years.insert(n) }
@@ -85,6 +88,26 @@ public struct Wish: Sendable, Equatable {
             else if word.count > 2, !Self.filler.contains(word), !subjects.contains(word) { subjects.append(word) }
         }
     }
+
+    /// The phrase model decides whenever something has to be in the picture. Colors and light alone are measured better.
+    public var needsPhrase: Bool { !phrase.isEmpty && (!subjects.isEmpty || !weather.isEmpty) }
+
+    /// Time and look words stay, because "city at night" isn't just a city. Leading and trailing small words go.
+    private static let keep: Set<String> = ["sunset", "sunrise", "dawn", "dusk", "night", "nights", "golden", "hour", "black", "and", "white", "monochrome"]
+    private static let small: Set<String> = ["the", "a", "an", "and", "or", "of", "in", "at", "on", "with", "from", "for", "to", "by", "near", "around", "my", "our", "some", "all", "only", "just", "me", "us", "show", "make", "give", "find", "want", "i", "please", "last", "this", "during", "taken"]
+    private static let padding: Set<String> = ["photo", "photos", "picture", "pictures", "pics", "pic", "shots", "shot", "images", "image", "set", "post", "carousel", "instagram", "vibe", "vibes", "aesthetic", "feel", "trip", "vacation", "holiday"]
+
+    private static func phrase(from typed: [String], without gone: Set<String>, places: [NamedPlace]) -> String {
+        let named = Set(places.flatMap { $0.name.lowercased().split(separator: " ").map(String.init) })
+        var words = typed.filter { !gone.contains($0) && !padding.contains($0) && !named.contains($0) && Int($0) == nil }
+        while let first = words.first, small.contains(first) { words.removeFirst() }
+        while let last = words.last, small.contains(last) { words.removeLast() }
+        return words.joined(separator: " ")
+    }
+
+    /// 0 to 1 from how much closer a photo is to the phrase than to ordinary descriptions. On 1,000 labeled photos, most
+    /// real matches were 0.08 or more apart, and 99 in 100 wrong ones were less. See tools/model/build.py.
+    public static func match(_ margin: Float) -> Float { min(max((margin - 0.035) / 0.075, 0), 1) }
 
     /// What was understood, to show before a set is made.
     public var summary: [String] {
@@ -100,7 +123,8 @@ public struct Wish: Sendable, Equatable {
     }
 
     /// 0 to 1, or nil when nothing was asked for. `meanings` says how well each of Vision's labels fits each subject word.
-    public func score(_ photo: PhotoTraits, spot: Spot? = nil, meanings: [String: [String: Float]], calendar: Calendar = .current) -> Float? {
+    /// `match` is how well the phrase model says it fits, when it has seen the photo.
+    public func score(_ photo: PhotoTraits, spot: Spot? = nil, match: Float? = nil, meanings: [String: [String: Float]], calendar: Calendar = .current) -> Float? {
         guard !isEmpty else { return nil }
         var total: Float = 0, weight: Float = 0
         func add(_ value: Float, _ w: Float) { total += min(max(value, 0), 1) * w; weight += w }
@@ -116,19 +140,28 @@ public struct Wish: Sendable, Equatable {
         }
         if !hours.isEmpty {
             guard let date = photo.date else { return 0 }
-            add(hours.contains(calendar.component(.hour, from: date)) ? 1 : 0, 0.7)
+            add(hours.contains(calendar.component(.hour, from: date)) ? 1 : 0, subjects.isEmpty ? 0.7 : 0.4)
         }
-        for l in light { add(Self.fit(l, photo.grade), 1) }
-        for w in weather {
-            add(photo.labels.contains(where: w.labels.contains) ? 1 : Self.fit(w, photo.grade) * 0.7, 1.3)
+        // With a subject, how it looks only helps to choose between photos of it.
+        let look: Float = subjects.isEmpty ? 1 : 0.5
+        for l in light { add(Self.fit(l, photo.grade), look) }
+        for w in weather where match == nil || subjects.isEmpty {
+            let seen = max(photo.labels.contains(where: w.labels.contains) ? 1 : Self.fit(w, photo.grade) * 0.5, match ?? 0)
+            add(seen, 1.6)
         }
-        for name in colors { add(Self.fit(name, photo.palette), 1) }
-        // What's in the photo matters most.
+        for name in colors { add(Self.fit(name, photo.palette), look) }
+        // What's in the photo matters most. The phrase model reads it all at once, and a label that says the same helps.
+        if let match, !subjects.isEmpty {
+            let named = subjects.map { word in photo.labels.map { meanings[word]?[$0] ?? 0 }.max() ?? 0 }
+            let labeled = named.reduce(0, +) / Float(named.count)
+            add(max(match, min(1, labeled * 0.75 + match * 0.5)), 2.4)
+        } else {
         for word in subjects {
             let known = meanings[word] ?? [:]
             var best = photo.labels.map { known[$0] ?? 0 }.max() ?? 0
             if Self.people.contains(word), photo.faces > 0 { best = 1 }
             add(best, 1.6)
+        }
         }
         return weight > 0 ? total / weight : 1 // only a place or a time was asked for
     }

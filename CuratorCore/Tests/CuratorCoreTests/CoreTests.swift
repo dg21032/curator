@@ -411,6 +411,38 @@ final class CoreTests: XCTestCase {
         print("PLACES 3000 in", Date().timeIntervalSince(start))
     }
 
+    // MARK: The phrase model
+
+    func testWordsBecomeTheSameNumbersAsInTheOriginal() {
+        // From Hugging Face's tokenizer, written by tools/model/build.py.
+        let known: [(String, [Int32])] = [("a photo of a dog", [49406, 320, 1125, 539, 320, 1929, 49407]), ("rainy street in Paris", [49406, 10222, 2012, 530, 3445, 49407]), ("golden-hour beach, 2024!", [49406, 3878, 268, 2232, 2117, 267, 273, 271, 273, 275, 256, 49407]), ("café tables", [49406, 15304, 7822, 49407]), ("don't look", [49406, 847, 713, 1012, 49407])]
+        for (text, numbers) in known {
+            let mine = Tokenizer.shared.encode(text)
+            XCTAssertEqual(mine.count, 77)
+            XCTAssertEqual(Array(mine.prefix(numbers.count)), numbers, text)
+        }
+        XCTAssertEqual(Tokenizer.shared.encode(String(repeating: "dog ", count: 200)).last, 49407)
+    }
+
+    func testPhrasesKeepWhatTheModelNeeds() {
+        XCTAssertEqual(wish("photos of my dog in the snow last winter").phrase, "dog in the snow")
+        XCTAssertEqual(wish("rainy France").phrase, "rainy"); XCTAssertTrue(wish("rainy France").needsPhrase)
+        XCTAssertEqual(wish("city at night in Tokyo").phrase, "city at night")
+        XCTAssertEqual(wish("dog").phrase, "dog")
+        XCTAssertFalse(wish("green and blue").needsPhrase); XCTAssertFalse(wish("France").needsPhrase)
+    }
+
+    func testThePhraseModelFindsWhatLabelsMiss() {
+        let w = wish("dog")
+        let plain = photo("a", pixels(0.5, 0.5, 0.4))
+        XCTAssertGreaterThan(w.score(plain, match: Wish.match(0.105), meanings: [:])!, 0.85)
+        XCTAssertLessThan(w.score(plain, match: Wish.match(0.0), meanings: [:])!, 0.1)
+        XCTAssertLessThan(w.score(plain, match: Wish.match(0.06), meanings: [:])!, 0.45)
+        var labeled = plain
+        labeled.labels = ["dog"]
+        XCTAssertGreaterThan(w.score(labeled, match: Wish.match(0.06), meanings: ["dog": ["dog": 1]])!, 0.8)
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

@@ -29,6 +29,7 @@ struct SettingsView: View {
                     LabeledContent("Access", value: model.access == .full ? "All photos" : "Only some")
                     LabeledContent("Colors read", value: "\(model.scanner.looked.formatted()) of \(model.scanner.total.formatted())")
                     LabeledContent("Looked at closely", value: "\(model.scanner.judged.formatted()) of \(model.scanner.total.formatted())")
+                    LabeledContent("With a location", value: model.scanner.spots.count.formatted())
                     if model.scanner.lookRate > 0 {
                         LabeledContent("Speed", value: "\(speed(model.scanner.lookRate)) colors, \(speed(model.scanner.judgeRate)) closely, each second")
                     }
@@ -50,6 +51,7 @@ struct SettingsView: View {
                     Link("Support", destination: Links.support)
                     Link("Privacy policy", destination: Links.privacy)
                     Link("Terms of use", destination: Links.terms)
+                    Link("Place names from GeoNames (CC BY 4.0)", destination: URL(string: "https://www.geonames.org")!)
                     LabeledContent("Version", value: "\(info("CFBundleShortVersionString")) (\(info("CFBundleVersion")))")
                 }
             }

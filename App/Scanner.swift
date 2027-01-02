@@ -17,6 +17,11 @@ final class Scanner {
     @ObservationIgnored private(set) var facts: [String: Facts] = [:]
     /// Kept, because looking each one up again takes longer than reading its thumbnail.
     @ObservationIgnored private var assets: [String: PHAsset] = [:]
+    /// Where photos were taken, worked out on the phone. Ones from a camera get the place of the phone at the time.
+    private(set) var spots: [String: Spot] = [:]
+    /// The same, one for each ten kilometers or so, and the names of the most common ones.
+    @ObservationIgnored private(set) var here: Set<Spot> = []
+    private(set) var commonPlaces: [String] = []
     private(set) var looked = 0
     private(set) var judged = 0
     private(set) var isScanning = false
@@ -117,6 +122,21 @@ final class Scanner {
         order = ids
         let here = Set(ids)
         if traits.keys.contains(where: { !here.contains($0) }) { traits = traits.filter { here.contains($0.key) } }
+        let known = spots, list = ids.compactMap { assets[$0] }
+        (spots, here, commonPlaces) = await Task.detached { () -> ([String: Spot], Set<Spot>, [String]) in
+            let atlas = Atlas.shared
+            var found: [String: Spot] = [:], all: [(id: String, date: Date, spot: Spot?)] = []
+            for asset in list {
+                let id = asset.localIdentifier
+                var spot: Spot?
+                if let at = asset.location?.coordinate { spot = known[id] ?? atlas.spot(latitude: at.latitude, longitude: at.longitude) }
+                found[id] = spot
+                if let date = asset.creationDate { all.append((id, date, spot)) }
+            }
+            found.merge(Atlas.fill(all)) { own, _ in own }
+            let here = Dictionary(found.values.map { ([Int($0.latitude * 10), Int($0.longitude * 10)], $0) }, uniquingKeysWith: { first, _ in first }).values
+            return (found, Set(here), atlas.common(Array(found.values)))
+        }.value
         // Photos edited since they were measured need a new look.
         stale = Set(edited.compactMap { id, date in
             guard let old = traits[id]?.modified else { return nil }

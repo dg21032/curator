@@ -10,6 +10,8 @@ struct Gallery: Identifiable, Hashable {
     var count: Int
     var cover: String
     var source: Source
+    /// When a trip was.
+    var detail: String?
 }
 
 extension Library {
@@ -60,17 +62,26 @@ extension Library {
     }
 
     /// Worked out here from dates and places, because Apple doesn't share the trips in Photos. Nothing is looked up online.
-    static func trips() -> [Gallery] {
+    static func trips(_ spots: [String: Spot]) -> [Gallery] {
         let places = photos().compactMap { asset -> Place? in
-            guard let date = asset.creationDate, let at = asset.location?.coordinate else { return nil }
-            return Place(id: asset.localIdentifier, date: date, latitude: at.latitude, longitude: at.longitude)
+            guard let date = asset.creationDate, let at = spots[asset.localIdentifier] else { return nil }
+            return Place(id: asset.localIdentifier, date: date, latitude: Double(at.latitude), longitude: Double(at.longitude))
         }
         let style = DateIntervalFormatter()
         style.dateStyle = .medium
         style.timeStyle = .none
         return Trips.find(places).map { trip in
-            Gallery(id: "trip" + trip.id, title: style.string(from: trip.start, to: trip.end), count: trip.ids.count, cover: trip.ids[trip.ids.count / 2], source: .ids(trip.ids))
+            let dates = style.string(from: trip.start, to: trip.end), name = Atlas.shared.name(for: trip.ids.compactMap { spots[$0] })
+            return Gallery(id: "trip" + trip.id, title: name ?? dates, count: trip.ids.count, cover: trip.ids[trip.ids.count / 2], source: .ids(trip.ids), detail: name == nil ? nil : dates)
         }
+    }
+
+    /// Every country with a few photos, most first.
+    static func countries(_ spots: [String: Spot], order: [String]) -> [Gallery] {
+        Dictionary(grouping: order.filter { spots[$0] != nil }) { Atlas.shared.country(spots[$0]!) }
+            .filter { $0.value.count >= 3 && !$0.key.isEmpty }
+            .map { Gallery(id: "country" + $0.key, title: $0.key, count: $0.value.count, cover: $0.value[$0.value.count / 2], source: .ids($0.value)) }
+            .sorted { ($0.count, $1.title) > ($1.count, $0.title) }
     }
 
     #if DEBUG
@@ -119,7 +130,7 @@ struct SplitBar<Words: View, Action: View>: View {
             if !room.isWide { words }
         }
         .font(.footnote).foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity) // never wider than the page
         .padding(.vertical, 10)
         .background(.bar)
     }
@@ -130,17 +141,20 @@ struct BrowseView: View {
     @State private var kinds: [Gallery] = []
     @State private var albums: [Gallery] = []
     @State private var trips: [Gallery] = []
+    @State private var countries: [Gallery] = []
     @State private var isLoaded = false
     @State private var room = Room()
     private var people: People { .shared }
 
     var body: some View {
-        NavigationStack {
+        @Bindable var model = model
+        NavigationStack(path: $model.browsing) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) {
                     section("Favorites and kinds", kinds)
                     if People.isSupported { peopleSection }
                     section("Trips", trips)
+                    section("Places", countries)
                     section("Albums", albums)
                     if isLoaded, kinds.isEmpty, trips.isEmpty, albums.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
@@ -158,14 +172,18 @@ struct BrowseView: View {
             .navigationTitle("Browse")
             .navigationDestination(for: Gallery.self) { GalleryView(gallery: $0) }
         }
-        .task(id: model.scanner.total) { await load() }
+        .task(id: [model.scanner.total, model.scanner.spots.count]) { await load() }
     }
 
     private func load() async {
         let found = await Task.detached { Library.galleries() }.value
         (kinds, albums) = found
         isLoaded = true
-        trips = await Task.detached { Library.trips() }.value
+        let spots = model.scanner.spots, order = model.scanner.order
+        (trips, countries) = await Task.detached { (Library.trips(spots), Library.countries(spots, order: order)) }.value
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "show") == "gallery", model.browsing.isEmpty, let first = trips.first { model.browsing = [first] }
+        #endif
     }
 
     @ViewBuilder
@@ -179,7 +197,7 @@ struct BrowseView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: one.cover, side: 500) }.clipped().padding(.bottom, 4).accessibilityHidden(true)
                                 Text(one.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                                Text("\(one.count.formatted()) photos").font(.footnote).foregroundStyle(.secondary)
+                                Text([one.detail, "\(one.count.formatted()) photos"].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
                             }
                             .contentShape(.rect)
                         }

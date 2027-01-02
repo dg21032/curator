@@ -171,9 +171,21 @@ struct MakeSetView: View {
                         .onChange(of: text) { _, new in if new.contains("\n") { text = new.replacingOccurrences(of: "\n", with: ""); isTyping = false } }
                         .focused($isTyping)
                         .accessibilityIdentifier("wish")
+                    if !model.scanner.commonPlaces.isEmpty {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) {
+                                ForEach(model.scanner.commonPlaces, id: \.self) { place in
+                                    Button(place) { text = text.trimmingCharacters(in: .whitespaces).isEmpty ? place : text + " " + place }
+                                        .font(.footnote.weight(.medium)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                        .accessibilityHint("Adds this place")
+                                }
+                            }
+                        }
+                        .scrollIndicators(.hidden)
+                    }
                 } footer: {
-                    let understood = Wish(text).summary
-                    if text.trimmingCharacters(in: .whitespaces).isEmpty { Text("Like “moody beach at sunset” or “green film look, last summer”.") }
+                    let understood = Wish(text, here: model.scanner.here).summary
+                    if text.trimmingCharacters(in: .whitespaces).isEmpty { Text("Like “moody beach at sunset”, “rainy France” or “dog in the snow”.") }
                     else if understood.isEmpty { Text("Name a subject, color, light or time of year.") }
                     else { Text("Looking for: \(understood.joined(separator: ", "))") }
                 }

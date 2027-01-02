@@ -32,7 +32,16 @@ struct Room: Equatable {
 
 extension View {
     func measures(_ room: Binding<Room>) -> some View {
-        onGeometryChange(for: Room.self) { Room.read($0) } action: { room.wrappedValue = $0 }
+        // Takes exactly the space there is, whatever is inside. Without the zeros, something too wide made the page as wide as
+        // itself, and a page that measured wide stayed wide after iPhone Duo was closed.
+        frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .onGeometryChange(for: Room.self) { Room.read($0) } action: { new in
+                room.wrappedValue = new
+                #if DEBUG
+                let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds.width }.max() ?? .infinity
+                if new.width > window + 1 { Analyzer.log.notice("OVERFLOW a page is \(Int(new.width), privacy: .public) wide in a window of \(Int(window), privacy: .public)") }
+                #endif
+            }
     }
 }
 

@@ -35,6 +35,7 @@ final class AppModel {
     private(set) var access = Access.unknown
     var tab = Page.sets
     var path: [UUID] = []
+    var browsing: [Gallery] = []
     var paywall: ProReason?
     var problem: String?
     /// Shown on the New set page, which covers the alert above.
@@ -107,7 +108,7 @@ final class AppModel {
         while !isReady || !scanner.isDone { try? await Task.sleep(for: .seconds(0.3)) }
         if saved.sets.isEmpty { for lens in [Lens.color, .edit, .blend, .moment] { _ = await makeSet(lens: lens, count: 7, format: .portrait) } }
         if page == "feed" { saved.feed = Array(scanner.order.prefix(6)); tab = .feed }
-        if page == "browse" { tab = .browse }
+        if page == "browse" || page == "gallery" { tab = .browse }
         if page == "set", let first = saved.sets.last { path = [first.id] }
     }
     #endif
@@ -147,19 +148,25 @@ final class AppModel {
             await scanner.prepare(source, seconds: 12) { preparing = ($0, source.count) }
             preparing = nil
         }
-        let wish = Wish(text)
+        let wish = Wish(text, here: scanner.here)
         let wished = await wishes(wish, among: source ?? scanner.order)
         if !wish.isEmpty {
-            let fits = SetBuilder.fitting(scanner.photos(source).filter { !excluded.contains($0.id) }, wished).count
+            let fits = SetBuilder.fitting(scanner.photos(source).filter { !excluded.contains($0.id) }, wished, isLoose: wish.isLoose).count
             guard fits >= SetBuilder.smallest else {
+                if !wish.places.isEmpty, !(source ?? scanner.order).contains(where: { id in scanner.spots[id].map { spot in wish.places.contains { $0.contains(spot) } } ?? false }) {
+                    notFound = "None of your photos say they were taken in \(wish.places.map(\.name).joined(separator: " or ")). \(scanner.spots.count.formatted()) of \(scanner.total.formatted()) have a location."
+                    return nil
+                }
                 notFound = (fits == 0 ? "No photos fit" : fits == 1 ? "Only 1 photo fits" : "Only \(fits) photos fit") + " “\(text.trimmingCharacters(in: .whitespaces))”" + (source == nil ? "" : " here") + ". Try fewer or other words."
                 return nil
             }
         }
-        let request = SetRequest(lens: lens, count: count, seed: seed, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
+        var request = SetRequest(lens: lens, count: count, seed: seed, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
                                  feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], wished: wished, roll: UInt64(Date().timeIntervalSince1970 * 10))
+        request.isLoose = wish.isLoose
+        let wanted = request
         let builder = source.map { ids in SetBuilder(photos: scanner.photos(ids + (seed.map { ids.contains($0) ? [] : [$0] } ?? []))) } ?? self.builder
-        guard let built = await Task.detached(priority: .userInitiated, operation: { builder.build(request) }).value else {
+        guard let built = await Task.detached(priority: .userInitiated, operation: { builder.build(wanted) }).value else {
             notFound = !wish.isEmpty ? "The photos that fit those words don't look alike enough for a set. Try another kind, or other words." : seed == nil ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
                 : "Nothing else in your library goes with that photo closely enough. Try another kind of match."
             return nil // nothing found, nothing counted
@@ -186,10 +193,10 @@ final class AppModel {
         let meanings = await Task.detached { Meanings.of(wish.subjects) }.value
         if !wish.subjects.isEmpty {
             // What's in a photo is only known after the second pass, so the ones from the right time go first.
-            let waiting = ids.filter { id in traits[id].map { !$0.isJudged && wish.score($0, meanings: meanings) ?? 0 > 0 } ?? false }
+            let waiting = ids.filter { id in traits[id].map { !$0.isJudged && wish.score($0, spot: scanner.spots[id], meanings: meanings) ?? 0 > 0 } ?? false }
             await scanner.prepare(Array(waiting.prefix(1500)), seconds: 10)
         }
-        return Dictionary(ids.compactMap { id in traits[id].flatMap { wish.score($0, meanings: meanings) }.map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
+        return Dictionary(ids.compactMap { id in traits[id].flatMap { wish.score($0, spot: scanner.spots[id], meanings: meanings) }.map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
     }
 
     func set(_ id: UUID) -> PhotoSet? { saved.sets.first { $0.id == id } }
@@ -214,7 +221,8 @@ final class AppModel {
         var builder = self.builder
         let excluded = self.excluded
         if let text = set.wish {
-            let fitting = SetBuilder.fitting(builder.photos, await wishes(Wish(text), among: scanner.order)), here = Set(fitting.map(\.id))
+            let wish = Wish(text, here: scanner.here)
+            let fitting = SetBuilder.fitting(builder.photos, await wishes(wish, among: scanner.order), isLoose: wish.isLoose), here = Set(fitting.map(\.id))
             builder = SetBuilder(photos: fitting + set.photos.filter { !here.contains($0) }.compactMap { traits[$0] })
         }
         let found = builder

@@ -73,14 +73,18 @@ duo() { # folder for pictures
   fold() { limit 60 "$hinge/bin/hinge" "$@" > /dev/null 2>> "$out/duo.txt"; }
   show() { limit 60 xcrun simctl launch --terminate-running-process "$D" $BUNDLE_ID -plan pro -show "$1" > /dev/null; sleep "${2:-8}"; }
   snap() { fold screenshot "$to/$1.png"; xcrun simctl spawn "$D" launchctl list | grep -q "UIKitApplication:$BUNDLE_ID" || gone="$gone $1"; }
+  fold close --wait; fold orient portrait
   xcrun simctl terminate "$D" $BUNDLE_ID 2> /dev/null; show sets 25
   for s in set sets browse feed; do show $s; snap "closed-$s"; done
   fold open --wait; fold orient portrait; sleep 3
   for s in set sets browse feed; do show $s; snap "book-$s"; fold 100; sleep 3; snap "book-half-$s"; fold open; sleep 1; done
   fold orient landscape-left; sleep 3
   for s in set browse; do show $s; fold 100; sleep 3; snap "propped-$s"; fold open; sleep 1; done
-  # The same page through opening and closing, without starting again.
-  fold orient portrait; sleep 2; show set; fold close --wait; sleep 3; snap fold-1-closed; fold open --wait; sleep 3; snap fold-2-open
+  # Every page through opening and closing, without starting again. A page that measured wide must not stay wide.
+  fold orient portrait; sleep 2
+  for s in set sets browse gallery feed; do show $s; fold close --wait; sleep 3; snap "fold-$s-1-closed"; fold open --wait; sleep 3; snap "fold-$s-2-open"; done
+  xcrun simctl spawn "$D" log show --last 15m --info --style compact --predicate 'subsystem == "com.dg21032.curator"' 2> /dev/null | grep -oE "OVERFLOW .*" | sort | uniq -c > "$out/overflow.txt"
+  [ -s "$out/overflow.txt" ] && { note "A PAGE WAS TOO WIDE"; gone="$gone overflow"; }
   note "DUO DONE"; [ -z "$gone" ] || { echo "DUO: the app wasn't running for$gone" >> "$out/result.txt"; return 1; }
 }
 
