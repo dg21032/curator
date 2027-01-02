@@ -68,13 +68,13 @@ final class CuratorUITests: XCTestCase {
         let moved = first.identifier, end = last.frame
         first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.01, thenDragTo: last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: 400, thenHoldForDuration: 0.3)
         shot("4-board-moved", after: 1)
-        let now = app.descendants(matching: .any)[moved].frame
+        let now = app.descendants(matching: .any).matching(identifier: moved).firstMatch.frame
         XCTAssertEqual(now.midX, end.midX, accuracy: 4, "The photo isn't where it was dropped")
         XCTAssertEqual(now.midY, end.midY, accuracy: 4, "The photo isn't where it was dropped")
-        XCTAssertTrue(app.descendants(matching: .any)[moved].label.hasPrefix("Photo \(count) of"), "The order didn't change")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: moved).firstMatch.label.hasPrefix("Photo \(count) of"), "The order didn't change")
         app.buttons["undo"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(app.descendants(matching: .any)[moved].label.hasPrefix("Photo 1 of"), "Undo didn't put it back")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: moved).firstMatch.label.hasPrefix("Photo 1 of"), "Undo didn't put it back")
         // Another photo that fits, by dragging it in.
         let spare = app.descendants(matching: .any).matching(identifier: "spare").firstMatch
         if spare.waitForExistence(timeout: 20) {
@@ -84,7 +84,7 @@ final class CuratorUITests: XCTestCase {
             XCTAssertEqual(number(), count + 1, "The photo wasn't added")
         }
         app.buttons["tool-crop"].tap()
-        let stage = app.descendants(matching: .any)["stage"]
+        let stage = app.descendants(matching: .any).matching(identifier: "stage").firstMatch
         need(stage, "the photo to crop")
         Thread.sleep(forTimeInterval: 2)
         stage.pinch(withScale: 1.8, velocity: 1)
@@ -94,7 +94,7 @@ final class CuratorUITests: XCTestCase {
         app.buttons["tool-style"].tap()
         app.buttons["look-Film"].tap()
         shot("5-style", after: 4)
-        let ruler = app.descendants(matching: .any)["ruler-Even out"]
+        let ruler = app.descendants(matching: .any).matching(identifier: "ruler-Even out").firstMatch
         need(ruler, "the ruler")
         ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.7)))
         XCTAssertEqual(ruler.value as? String, "100", "The ruler didn't move")
