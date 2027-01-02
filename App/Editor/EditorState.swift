@@ -8,18 +8,24 @@ import SwiftUI
 @Observable
 final class EditorState {
     enum Tool: String, CaseIterable, Identifiable {
-        case arrange, crop, style, sound
+        case arrange, crop, style, caption, songs
+        /// The photos only remind of what it's for.
+        var isForPost: Bool { self == .caption || self == .songs }
         var id: String { rawValue }
         var symbol: String {
             switch self {
             case .arrange: "square.grid.2x2"
             case .crop: "crop"
             case .style: "camera.filters"
-            case .sound: "music.note"
+            case .caption: "text.quote"
+            case .songs: "music.note"
             }
         }
     }
 
+    /// Sets this one showed before, so trying another never brings one back.
+    @ObservationIgnored var tried: [Set<String>] = []
+    var isTrying = false
     var tool = Tool.arrange
     /// One photo up close, or all of them.
     var isOpen = false

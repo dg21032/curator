@@ -51,10 +51,10 @@ struct EditorView: View {
                     Panes { main(set) } secondary: { side(set) }
                 } else {
                     VStack(spacing: 0) {
-                        if state.tool == .sound {
+                        if state.tool.isForPost {
                             Filmstrip(set: set, state: state, current: current(set)).padding(.vertical, 8)
                             Hairline()
-                            ScrollView { SoundPanel(set: set, state: state) }
+                            ScrollView { PostPanel(set: set, state: state) }
                         } else {
                             main(set)
                             under(set)
@@ -80,7 +80,7 @@ struct EditorView: View {
         .task(id: Set(set.photos)) { await state.findSpares(set, model) }
         .onChange(of: room) { state.drag = nil; state.live = nil }
         .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
-        .onChange(of: state.tool) { state.isComparing = false; if let look = state.live { state.live = nil; edit { state.apply(look, to: &$0) } }; state.isSelecting = false; state.isChoosingSource = false; state.isAdding = false; state.isZoomed = false; if state.tool != .style { state.picks = [] }; if state.tool != .sound { state.songs.stop() } }
+        .onChange(of: state.tool) { state.isComparing = false; if let look = state.live { state.live = nil; edit { state.apply(look, to: &$0) } }; state.isSelecting = false; state.isChoosingSource = false; state.isAdding = false; state.isZoomed = false; if state.tool != .style { state.picks = [] }; if state.tool != .songs { state.songs.stop() } }
         .onDisappear { state.songs.stop() }
         .sheet(item: $around) { MakeSetView(seeds: $0.ids, lens: $0.lens) }
         .sheet(item: $sharing) { ShareSheet(files: $0.files) { model.exported(id) } }
@@ -97,7 +97,10 @@ struct EditorView: View {
         }
         .alert("Saved to your Curator album", isPresented: $isSaved) {
             Button("Mark as posted") { model.change(id) { $0.posted = Date() } }
-            if let caption = set.caption { Button("Copy caption") { UIPasteboard.general.string = caption; state.say("Caption copied") } }
+            if let caption = set.caption {
+                Button("Copy caption and mark as posted") { UIPasteboard.general.string = caption; model.change(id) { $0.posted = Date() }; state.say("Caption copied") }
+                Button("Copy caption") { UIPasteboard.general.string = caption; state.say("Caption copied") }
+            }
             Button("Not yet", role: .cancel) {}
         } message: { Text("The photos are in order and newest in your library. Posted photos won't be suggested again.") }
         .confirmationDialog("Copying a look is part of Pro", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { way in
@@ -116,13 +119,13 @@ struct EditorView: View {
             Group {
                 switch state.tool {
                 case .crop: if let now = current(set) { Stage(set: set, id: now, state: state, edit: edit) }
-                case .sound: BoardView(set: set, state: state, edit: edit, frame: .constant(.zero), isFixed: true)
+                case .caption, .songs: BoardView(set: set, state: state, edit: edit, frame: .constant(.zero), isFixed: true)
                 case .arrange, .style:
                     if state.isOpen { Pager(set: set, state: state, edit: edit).transition(.opacity) }
                     else { BoardView(set: set, state: state, edit: edit, frame: $board, isFixed: state.tool == .style).transition(.opacity) }
                 }
             }
-            .padding(.horizontal, state.tool == .crop || (state.isOpen && state.tool != .sound) ? 0 : 12)
+            .padding(.horizontal, state.tool == .crop || (state.isOpen && !state.tool.isForPost) ? 0 : 12)
             .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -144,10 +147,10 @@ struct EditorView: View {
                 Text("\(i + 1) of \(set.photos.count)").font(Kit.text(15, .subheadline)).monospacedDigit().foregroundStyle(Kit.steel)
                 Spacer()
             } else {
-                Text(state.isChoosingSource ? "Tap the photo to copy" : "\(set.photos.count) photos").font(Kit.text(15, .subheadline)).foregroundStyle(state.isChoosingSource ? Kit.signal : Kit.steel).lineLimit(1)
+                Text(state.isChoosingSource ? "Tap the photo to copy" : state.tool == .arrange && !room.isWide ? "Tap to open, drag to move" : "\(set.photos.count) photos").font(Kit.text(15, .subheadline)).foregroundStyle(state.isChoosingSource ? Kit.signal : Kit.steel).lineLimit(1)
                 Spacer(minLength: 0)
                 if state.isChoosingSource { Button { state.isChoosingSource = false } label: { Text("Cancel").link() } }
-                else if state.tool == .arrange { Button { state.isSelecting = true; state.isAdding = false } label: { Text("Select").link() }.accessibilityIdentifier("select") }
+                else if state.tool == .arrange { if room.isWide { tryAnother(set, isPlain: true) }; Button { state.isSelecting = true; state.isAdding = false } label: { Text("Select").link() }.accessibilityIdentifier("select") }
             }
             if state.tool == .style, !state.isChoosingSource {
                 Button { state.isComparing.toggle() } label: { Text(state.isComparing ? "Showing original" : "Show original").link(state.isComparing ? Kit.signal : Kit.bone) }.accessibilityAddTraits(state.isComparing ? .isSelected : [])
@@ -155,6 +158,37 @@ struct EditorView: View {
         }
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    /// Other photos for the same request, in the same set. Undo brings the last ones back.
+    private func tryAnother(_ set: PhotoSet, isPlain: Bool) -> some View {
+        Button {
+            guard !state.isTrying else { return }
+            state.isTrying = true
+            Task {
+                defer { state.isTrying = false }
+                guard let now = model.set(id) else { return }
+                state.tried.append(Set(now.photos))
+                let new = await model.another(like: now, besides: state.tried)
+                guard let new, model.set(id)?.photos == now.photos else {
+                    if new == nil { state.say("Nothing else fits as well") }
+                    return
+                }
+                withAnimation(.snappy) { edit { set in
+                    set.photos = new.photos
+                    if set.wish == nil, set.title == now.title { set.title = new.title }
+                    set.looks = nil; set.frames = nil; set.lead = nil
+                } }
+                state.picks = []; state.selected = nil
+                state.say("Other photos. Undo brings the last ones back.")
+            }
+        } label: {
+            if isPlain { Text(state.isTrying ? "Looking" : "Try another").link() }
+            else { Label(state.isTrying ? "Looking" : "Try another", systemImage: "arrow.clockwise").frame(maxWidth: .infinity) }
+        }
+        .buttonStyle(MaybeKit(isPlain: isPlain))
+        .disabled(state.isTrying)
+        .accessibilityIdentifier("tryAnother")
     }
 
     private func sort(_ done: String, by order: ([PhotoTraits]) -> [PhotoTraits]) {
@@ -177,7 +211,7 @@ struct EditorView: View {
                 CropPanel(set: set, current: current(set), edit: edit).padding(.horizontal, 16)
             case .style:
                 StylePanel(set: set, state: state, edit: edit, showsAll: false).padding(.horizontal, 16)
-            case .sound: EmptyView()
+            case .caption, .songs: EmptyView()
             }
         }
         .padding(.bottom, 12)
@@ -187,7 +221,7 @@ struct EditorView: View {
     @ViewBuilder
     private func arranging(_ set: PhotoSet) -> some View {
         if state.isAdding {
-            SparesView(set: set, state: state, edit: edit, board: board) { withAnimation(.snappy) { state.isAdding = false } }.padding(.horizontal, 16)
+            SparesView(set: set, state: state, edit: edit, board: board, columns: 4) { withAnimation(.snappy) { state.isAdding = false } }.padding(.horizontal, 16)
         } else if let drag = state.drag, !drag.isSpare {
             // The same height as the buttons it covers, so the board doesn't move under the finger.
             let canLeave = set.photos.count > SetBuilder.smallest
@@ -201,9 +235,8 @@ struct EditorView: View {
             PhotoActions(set: set, state: state, edit: edit, id: now) { around = Around(ids: $0) }.padding(.horizontal, 8)
         } else {
             HStack(spacing: 12) {
-                Text("Tap to open. Drag to reorder.").hint()
-                Spacer(minLength: 0)
-                Button { withAnimation(.snappy) { state.isAdding = true } } label: { Label("Add photos", systemImage: "plus") }.buttonStyle(KitButton()).accessibilityIdentifier("addPhotos")
+                tryAnother(set, isPlain: false)
+                Button { withAnimation(.snappy) { state.isAdding = true } } label: { Label("Add photos", systemImage: "plus").frame(maxWidth: .infinity) }.buttonStyle(KitButton()).accessibilityIdentifier("addPhotos")
             }
             .frame(minHeight: 60).padding(.horizontal, 16)
         }
@@ -220,7 +253,7 @@ struct EditorView: View {
                 if state.isSelecting { SelectActions(set: set, state: state, edit: edit) { around = Around(ids: $0) }; Hairline() }
                 else if state.isOpen, let now {
                     Filmstrip(set: set, state: state, current: now).padding(.top, 12)
-                    PhotoActions(set: set, state: state, edit: edit, id: now) { around = Around(ids: $0) }
+                    PhotoActions(set: set, state: state, edit: edit, id: now, isBesideSpares: true) { around = Around(ids: $0) }
                     Hairline()
                 }
                 SparesView(set: set, state: state, edit: edit, board: board, columns: columns, rows: max(1, Int((space.size.height - 86 - (state.isOpen || state.isSelecting ? 150 : 0)) / tall))).padding(16)
@@ -238,7 +271,7 @@ struct EditorView: View {
                 }
                 .padding(.vertical, 16)
             }
-            case .sound: ScrollView { SoundPanel(set: set, state: state) }
+            case .caption, .songs: ScrollView { PostPanel(set: set, state: state) }
             }
         }
         .background(Kit.panel)
@@ -270,6 +303,8 @@ struct EditorView: View {
                 Menu {
                     Button("Save to Photos", systemImage: "square.and.arrow.down") { start(set, .save) }
                     Button("Share", systemImage: "square.and.arrow.up") { start(set, .share) }
+                    if let caption = set.caption { Button("Copy caption", systemImage: "doc.on.doc") { UIPasteboard.general.string = caption; state.say("Caption copied") } }
+                    else { Button("Write a caption", systemImage: "text.quote") { state.tool = .caption } }
                 } label: {
                     Text(exported.map { "\($0) / \(set.photos.count)" } ?? "Export").font(Kit.text(13, .footnote, medium: true)).monospacedDigit().foregroundStyle(.black).lineLimit(1)
                         .frame(width: 84, height: 44).background(Kit.bone).contentShape(.rect)
@@ -323,5 +358,13 @@ struct EditorView: View {
             if way == .share { sharing = Shared(files: files); return }
             do { try await Library.save(files); model.exported(id); isSaved = true } catch { model.problem = "The photos couldn't be saved. \(error.localizedDescription)" }
         }
+    }
+}
+
+/// A button in a line of text, or one with a border.
+private struct MaybeKit: PrimitiveButtonStyle {
+    let isPlain: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if isPlain { Button(configuration).buttonStyle(.plain) } else { Button(configuration).buttonStyle(KitButton()) }
     }
 }

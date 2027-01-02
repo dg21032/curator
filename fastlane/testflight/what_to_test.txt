@@ -1,12 +1,13 @@
 New:
-- Vibe: choose what your posts should feel like, from 12 feelings or in your own words. Every new set leans that way. Change it in Profile (it was Settings).
-- Editor: tap a photo to open it big. Swipe to the next, double-tap or pinch to zoom, pinch smaller to go back.
-- Select: choose several photos by tapping or sliding, then move, style or remove them together.
-- Style one photo by itself: open it in Style.
-- Buttons for everything that needed a drag: Earlier, Later, Swap, Remove, and plus and minus on the rulers.
+- Show others (next to Ready for you) now looks through your whole library and brings up to five different sets. It remembers what it already showed.
+- Try another, in the editor: other photos for the same request, without starting over. Undo brings the last ones back.
+- Swap: tap a photo, tap Swap, tap the new one, and you see it big right away.
+- Caption and Songs each have their own button. You can copy the caption from Export.
+- A shorter New set page. Everything you rarely change is under Options.
+- Feed: you can plan sets before choosing your past posts.
 
 Fixed:
-- Photos are read once. Ones that can't be read were tried again at every launch, and now wait two weeks.
-- Albums, favorites and syncing no longer cause photos to be read again.
+- Flat blocks of color where photos should be. The copy on your iPhone shows first, and the sharp one from iCloud replaces it.
+- Tapping a photo in the editor always opens that photo.
 
-Please check: after this version has finished reading once, close Curator and open it again. It shouldn't start over. Profile > Photos shows what was read last time, and why.
+Please check: open Sets while Curator is still reading, and scroll. Photos should show at once, a little soft at first.

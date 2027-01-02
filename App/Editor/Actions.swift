@@ -41,6 +41,8 @@ struct PhotoActions: View {
     let state: EditorState
     let edit: Edit
     let id: String
+    /// The photos to swap in are already showing.
+    var isBesideSpares = false
     let around: ([String]) -> Void
 
     private var at: Int { self.set.photos.firstIndex(of: id) ?? 0 }
@@ -49,14 +51,17 @@ struct PhotoActions: View {
         HStack(spacing: 0) {
             ActionButton(title: "Earlier", symbol: "arrow.left") { move(at - 1) }.disabled(at == 0)
             ActionButton(title: "Later", symbol: "arrow.right") { move(at + 1) }.disabled(at >= set.photos.count - 1)
-            ActionButton(title: "Swap", symbol: "arrow.triangle.2.circlepath") { withAnimation(.snappy) { state.isAdding = true } }
+            ActionButton(title: "Swap", symbol: "arrow.triangle.2.circlepath") { if isBesideSpares { state.say("Tap one of the photos below") } else { withAnimation(.snappy) { state.isAdding = true } } }
             ActionButton(title: "Remove", symbol: "trash", color: Kit.alert) { state.remove([id], from: set, edit) }
             Menu {
                 Button("Make it the first", systemImage: "1.square") { move(0) }.disabled(at == 0)
                 Button("Crop", systemImage: "crop") { state.tool = .crop }
                 Button("Style only this one", systemImage: "camera.filters") { state.tool = .style }
                 Button("Make a set around it", systemImage: "square.stack") { around([id]) }
-                Button("Never suggest it", systemImage: "hand.raised", role: .destructive) { model.neverSuggest(id); state.remove([id], from: set, edit) }
+                Button("Never suggest it", systemImage: "hand.raised", role: .destructive) {
+                    model.neverSuggest(id)
+                    if set.photos.count > SetBuilder.smallest { state.remove([id], from: set, edit) } else { state.say("Won't be suggested again. Swap it to take it out.") }
+                }
             } label: { ActionLabel(title: "More", symbol: "ellipsis") }
             .accessibilityLabel("More for this photo")
         }

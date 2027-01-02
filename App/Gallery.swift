@@ -260,12 +260,18 @@ private struct Face: View {
             .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
             .accessibilityHidden(true)
             .task(id: person.cover) {
-                guard let whole = await Library.picture(person.cover, side: 1000)?.cgImage else { return }
-                let w = CGFloat(whole.width), h = CGFloat(whole.height), b = person.bounds
-                let side = min(max(b.width * w, b.height * h) * 1.7, min(w, h))
-                let x = min(max(b.midX * w - side / 2, 0), w - side), y = min(max((1 - b.midY) * h - side / 2, 0), h - side)
-                image = whole.cropping(to: CGRect(x: x, y: y, width: side, height: side)).map { UIImage(cgImage: $0) }
+                guard let asset = Library.asset(person.cover) else { return }
+                if let small = await Library.quick(asset, side: 360) { show(small) }
+                if let sharp = await Library.picture(asset, side: 1000) { show(sharp) }
             }
+    }
+
+    private func show(_ picture: UIImage) {
+        guard let whole = picture.cgImage else { return }
+        let w = CGFloat(whole.width), h = CGFloat(whole.height), b = person.bounds
+        let side = min(max(b.width * w, b.height * h) * 1.7, min(w, h))
+        let x = min(max(b.midX * w - side / 2, 0), w - side), y = min(max((1 - b.midY) * h - side / 2, 0), h - side)
+        image = whole.cropping(to: CGRect(x: x, y: y, width: side, height: side)).map { UIImage(cgImage: $0) }
     }
 }
 

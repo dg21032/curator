@@ -28,6 +28,9 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     var looks: [String: Look]?
     /// Crops that were moved by hand.
     var frames: [String: Framing]?
+    /// What it was made from, so another one can be made the same way.
+    var seeds: [String]?
+    var source: [String]?
     /// The photo the others take their look from. The first one until somebody chooses.
     var lead: String?
     var leader: String? { lead.flatMap { photos.contains($0) ? $0 : nil } ?? photos.first }
@@ -51,8 +54,12 @@ struct Saved: Codable {
     /// Sets Curator made by itself, and the week it did.
     var ready: [PhotoSet] = []
     var readyWeek: Int?
+    /// What was suggested before, newest last, so others really are others.
+    var shown: [[String]] = []
     /// What all posts should feel like. Nil until somebody was asked.
     var vibe: Vibe?
+
+    var readyKey: String { ready.first?.id.uuidString ?? "" }
 
     init() {}
 
@@ -70,6 +77,7 @@ struct Saved: Codable {
         postDay = try? c.decodeIfPresent(PostDay.self, forKey: .postDay)
         ready = ((try? c.decodeIfPresent([Maybe].self, forKey: .ready)) ?? []).compactMap(\.set)
         vibe = try? c.decodeIfPresent(Vibe.self, forKey: .vibe)
+        shown = (try? c.decodeIfPresent([[String]].self, forKey: .shown)) ?? []
         readyWeek = try? c.decodeIfPresent(Int.self, forKey: .readyWeek)
     }
 }
@@ -218,7 +226,7 @@ final class AppModel {
     }
 
     /// `anyway` takes the closest photos when nothing clearly shows what was asked for. Cancelling the task stops it.
-    func makeSet(lens: Lens, count: Int, format: Format, seeds: [String] = [], source: [String]? = nil, wish text: String = "", fitFeed: Bool = false, fitVibe: Bool = true, anyway: Bool = false) async -> PhotoSet? {
+    func makeSet(lens: Lens, count: Int, format: Format, seeds: [String] = [], source: [String]? = nil, wish text: String = "", fitFeed: Bool = false, fitVibe: Bool = true, anyway: Bool = false, besides: [Set<String>] = [], keeps: Bool = true) async -> PhotoSet? {
         guard !isMaking else { return nil }
         notFound = nil
         hasCloser = false
@@ -255,7 +263,7 @@ final class AppModel {
                 return nil
             }
         }
-        var request = SetRequest(lens: lens, count: count, seeds: seeds, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
+        var request = SetRequest(lens: lens, count: count, seeds: seeds, excluded: excluded, earlier: saved.sets.map { Set($0.photos) } + besides,
                                  feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], wished: wished, roll: UInt64(Date().timeIntervalSince1970 * 10))
         let isVibed = fitVibe && vibe != nil
         if isVibed { request.vibe = await vibeScores() }
@@ -282,9 +290,23 @@ final class AppModel {
             set.wish = words
             set.title = words.prefix(1).uppercased() + words.dropFirst().prefix(48)
         }
+        if !seeds.isEmpty { set.seeds = seeds }
+        set.source = source.map { Array($0.prefix(3000)) }
+        guard keeps else { return set }
         saved.sets.insert(set, at: 0)
         save()
         return set
+    }
+
+    /// Other photos for the same request. Nil when nothing really different is left.
+    func another(like set: PhotoSet, besides tried: [Set<String>]) async -> PhotoSet? {
+        let words = set.wish ?? "", count = max(set.photos.count, SetBuilder.smallest)
+        for anyway in words.isEmpty ? [false] : [false, true] {
+            guard let new = await makeSet(lens: set.lens, count: count, format: set.format, seeds: set.seeds ?? [], source: set.source, wish: words, fitVibe: set.fitsVibe == true, anyway: anyway, besides: tried, keeps: false) else { continue }
+            let ids = Set(new.photos), old = tried + [Set(set.photos)]
+            if old.allSatisfy({ Double($0.intersection(ids).count) < 0.8 * Double(ids.count) }) { return new }
+        }
+        return nil
     }
 
     private func make(_ built: BuiltSet, lens: Lens, format: Format) -> PhotoSet {
@@ -408,40 +430,45 @@ final class AppModel {
     }
 
     func newReady() {
-        guard getting == nil else { return }
+        guard !isGettingReady else { return }
+        getting?.cancel() // one that's still waiting for the scan
         let before = saved.ready.map(\.id)
         getting = Task {
-            await refill(WeeklySets.number(of: Date()))
+            await refill(WeeklySets.number(of: Date()), isAsked: true)
             getting = nil
             if saved.ready.map(\.id) == before { problem = "There are no other sets to suggest right now. New photos bring new ones." }
         }
     }
     private(set) var isGettingReady = false
 
-    private func refill(_ week: Int) async {
+    private func refill(_ week: Int, isAsked: Bool = false) async {
         isGettingReady = true
         defer { isGettingReady = false }
         let shelf = scanner.shelf, out = excluded, vibe = await vibeScores()
-        let past = (saved.sets + saved.ready).map { Set($0.photos) }, roll = UInt64(Date().timeIntervalSince1970)
-        let found = await Task.detached(priority: .utility) { () -> [(BuiltSet, Lens)] in
+        let past = saved.sets.map { Set($0.photos) }, now = saved.ready.map { Set($0.photos) }, before = saved.shown.map { Set($0) }
+        let roll = UInt64(Date().timeIntervalSince1970 * 10)
+        let found = await Task.detached(priority: isAsked ? .userInitiated : .utility) { () -> [(set: BuiltSet, lens: Lens)] in
             let known = shelf.photos().filter(\.isCurrent)
-            var made: [(BuiltSet, Lens)] = [], earlier = past
-            let new = SetBuilder(photos: Array(known.prefix(1500))), all = SetBuilder(photos: known)
-            for (lens, builder, count) in [(Lens.story, all, 10), (.blend, new, 7), (.color, all, 7)] {
-                var request = SetRequest(lens: lens, count: count, excluded: out.union(made.flatMap(\.0.ids)), earlier: earlier, roll: roll)
+            // The week starts with what's new. Asking for others looks at everything.
+            let builder = SetBuilder(photos: isAsked ? known : Array(known.prefix(3000)))
+            let requests = [(Lens.story, 10), (.blend, 8), (.color, 8), (.subject, 7), (.edit, 8)].map { lens, count in
+                var request = SetRequest(lens: lens, count: count, excluded: out, earlier: past, roll: roll)
                 request.vibe = vibe
-                guard let set = builder.build(request), !set.isRepeat, set.ids.count >= 4 else { continue }
-                made.append((set, lens))
-                earlier.append(Set(set.ids))
+                request.isPicky = true
+                return request
             }
-            return made
+            let new = builder.several(requests, count: 5, shown: now + before)
+            // Once everything was shown, it starts over, but never with what's on the page.
+            return new.count >= 3 || before.isEmpty ? new : builder.several(requests, count: 5, shown: now)
         }.value
+        if Task.isCancelled { return }
         for (set, _) in found { await scanner.detail(set.ids) }
         guard !found.isEmpty else {
             if scanner.isDone { triedWith = scanner.total } // nothing more turns up until there are other photos
             return
         }
-        saved.ready = found.map { var set = make($0, lens: $1, format: .portrait); set.fitsVibe = !vibe.isEmpty; return set }
+        saved.shown = Array((saved.shown + saved.ready.map(\.photos)).suffix(30))
+        saved.ready = found.map { var set = make($0.set, lens: $0.lens, format: .portrait); set.fitsVibe = !vibe.isEmpty; return set }
         saved.readyWeek = week
         save()
     }

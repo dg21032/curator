@@ -65,6 +65,7 @@ struct FeedView: View {
                 Text("See it before you post it").font(.wall)
                 Text("Pick your last few posts from your photos. The sets you plan appear above them, cropped the way a profile shows them.").foregroundStyle(Color.quiet)
                 picker("Choose your posts").buttonStyle(BigButton())
+                if !model.saved.sets.isEmpty { plan }
             }
             .padding(.horizontal, 20)
         } else {

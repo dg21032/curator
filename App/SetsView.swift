@@ -76,7 +76,7 @@ struct SetsView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Ready for you").font(.wallSmall).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if model.isGettingReady { ProgressView() } else { Button("Others") { model.newReady() }.font(.subheadline).frame(minHeight: 44) }
+                if model.isGettingReady { ProgressView().frame(minHeight: 44) } else { Button("Show others", systemImage: "arrow.clockwise") { model.newReady() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("others") }
             }
             .padding(.horizontal, 20)
             ScrollView(.horizontal) {
@@ -94,6 +94,8 @@ struct SetsView: View {
             }
             .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
+            .opacity(model.isGettingReady ? 0.4 : 1)
+            .id(model.saved.readyKey) // others start at the first one
         }
     }
 
@@ -160,7 +162,7 @@ struct SetCard: View {
     var inset: CGFloat = 20
     var id = "setCard"
 
-    private var detail: String { ["\(set.photos.count) photos", set.lens.title, set.posted != nil ? "Posted" : model.saved.plan.contains(set.id) ? "Planned" : nil].compactMap { $0 }.joined(separator: " · ") }
+    private var detail: String { ["\(set.photos.count) photos", set.lens.title, set.posted != nil ? "Posted" : model.saved.plan.contains(set.id) ? "Planned" : nil, id == "setCard" ? set.made.formatted(.dateTime.month(.abbreviated).day()) : nil].compactMap { $0 }.joined(separator: " · ") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -221,6 +223,8 @@ struct MakeSetView: View {
     @State private var paywall: ProReason?
     @State private var search: Task<Void, Never>?
     @State private var hasHidden = false
+    @State private var showsMore = false
+    @Environment(\.accessibilityReduceMotion) private var still
     /// The lists of places and words are in memory. Loading them takes a second the first time.
     @State private var isWarm = false
     /// The name and photos of an album, trip or person to choose from.
@@ -244,24 +248,21 @@ struct MakeSetView: View {
             Form {
                 if let from, let source { Section { LabeledContent("From", value: "\(from), \(source.count.formatted()) photos") } }
                 words
-                if let vibe = model.vibe {
-                    Section { Toggle(isOn: $fitVibe) { VStack(alignment: .leading, spacing: 2) { Text("Fit my vibe"); Text(vibe.title).font(.subheadline).foregroundStyle(Color.quiet) } }.accessibilityIdentifier("fitVibe") }
-                }
                 Section { kinds } header: { Text("What they share") } footer: { Text(lens.detail + ".") }
-                start
                 Section {
-                    Picker("Photos", selection: $count) { ForEach(SetBuilder.smallest...20, id: \.self) { Text("Up to \($0)").tag($0) } }
-                    Picker("Shape", selection: $format) { ForEach(Format.allCases) { Text($0.title).tag($0) } }
-                    if !model.feed.isEmpty || !pro.isPro {
-                        Toggle(isOn: Binding(get: { fitFeed }, set: { on in if on, !pro.isPro { paywall = .feed } else { fitFeed = on } })) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(pro.isPro ? "Fit my feed" : "Fit my feed (Pro)")
-                                Text(model.feed.isEmpty ? "Add your posts in the Feed tab first" : "Lean toward the look of your recent posts").font(.subheadline).foregroundStyle(Color.quiet)
-                            }
+                    Button { withAnimation(still ? nil : .snappy) { showsMore.toggle() } } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) { Text("Options"); Text(summary).font(.subheadline).foregroundStyle(Color.quiet) }
+                            Spacer()
+                            Image(systemName: "chevron.down").rotationEffect(.degrees(showsMore ? 180 : 0)).foregroundStyle(Color.quiet)
                         }
-                        .disabled(pro.isPro && model.feed.isEmpty)
+                        .contentShape(.rect)
                     }
-                } footer: { Text(lens == .story ? "Keeps the order things happened in." : "A set is smaller when fewer photos truly match.") }
+                    .foregroundStyle(Color.ink)
+                    .accessibilityValue(showsMore ? "Open" : "Closed")
+                    .accessibilityIdentifier("options")
+                }
+                if showsMore { options }
             }
             .scrollContentBackground(.hidden)
             .background(Color.paper)
@@ -277,6 +278,32 @@ struct MakeSetView: View {
             .sheet(item: $paywall) { ProView(reason: $0) }
             .sensoryFeedback(.selection, trigger: lens)
         }
+    }
+
+    /// What's folded away, in a line.
+    private var summary: String {
+        [seeds.isEmpty ? nil : seeds.count == 1 ? "From 1 photo" : "From \(seeds.count) photos", "Up to \(count)", format.title, fitVibe ? model.vibe.map { _ in "My vibe" } : nil, fitFeed ? "My feed" : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var options: some View {
+        if let vibe = model.vibe {
+            Section { Toggle(isOn: $fitVibe) { VStack(alignment: .leading, spacing: 2) { Text("Fit my vibe"); Text(vibe.title).font(.subheadline).foregroundStyle(Color.quiet) } }.accessibilityIdentifier("fitVibe") }
+        }
+        start
+        Section {
+            Picker("Photos", selection: $count) { ForEach(SetBuilder.smallest...20, id: \.self) { Text("Up to \($0)").tag($0) } }
+            Picker("Shape", selection: $format) { ForEach(Format.allCases) { Text($0.title).tag($0) } }
+            if !model.feed.isEmpty || !pro.isPro {
+                Toggle(isOn: Binding(get: { fitFeed }, set: { on in if on, !pro.isPro { paywall = .feed } else { fitFeed = on } })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pro.isPro ? "Fit my feed" : "Fit my feed (Pro)")
+                        Text(model.feed.isEmpty ? "Add your posts in the Feed tab first" : "Lean toward the look of your recent posts").font(.subheadline).foregroundStyle(Color.quiet)
+                    }
+                }
+                .disabled(pro.isPro && model.feed.isEmpty)
+            }
+        } footer: { Text(lens == .story ? "Keeps the order things happened in." : "A set is smaller when fewer photos truly match.") }
     }
 
     private var words: some View {

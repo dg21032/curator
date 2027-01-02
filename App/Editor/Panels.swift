@@ -202,7 +202,8 @@ struct StylePanel: View {
 
 // MARK: Sound
 
-struct SoundPanel: View {
+/// What goes with the photos in a post: the words, or the songs.
+struct PostPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(ProStore.self) private var pro
     @Environment(\.openURL) private var openURL
@@ -216,11 +217,10 @@ struct SoundPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
-            songs
-            captions
+            if state.tool == .caption { captions } else { songs }
         }
         .padding(16)
-        .task(id: box.roll) { await box.load(mood, first: Int(set.id.uuid.0 % 7)) }
+        .task(id: "\(box.roll)|\(state.tool == .songs)") { if state.tool == .songs { await box.load(mood, first: Int(set.id.uuid.0 % 7)) } }
     }
 
     private var songs: some View {
@@ -274,7 +274,7 @@ struct SoundPanel: View {
 
     private var captions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            heading("Caption", nil, state.ideas.isEmpty ? nil : "Other ideas") { write() }
+            heading("Caption", nil, state.ideas.isEmpty ? nil : isWriting ? "Writing" : "Other ideas") { write() }
             Hairline()
             TextField("Write a caption", text: $caption, axis: .vertical)
                 .font(Kit.text(16)).foregroundStyle(Kit.bone).lineLimit(2...6).padding(12)
@@ -298,6 +298,7 @@ struct SoundPanel: View {
     }
 
     private func write() {
+        guard !isWriting else { return }
         guard pro.isPro else { model.paywall = .captions; return }
         isWriting = true
         Task {

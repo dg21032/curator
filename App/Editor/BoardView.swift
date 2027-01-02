@@ -79,7 +79,7 @@ struct BoardView: View {
             state.isChoosingSource = false
             edit { $0.lead = id }
             state.say("Copying photo \((set.photos.firstIndex(of: id) ?? 0) + 1)")
-        } else if state.tool != .sound {
+        } else if !state.tool.isForPost {
             state.open(id)
         }
     }
@@ -110,7 +110,7 @@ struct BoardView: View {
             .contentShape(.rect)
             .accessibilityLabel("Photo \(number) of \(set.photos.count)")
             .accessibilityValue(isMarking && set.leader == id ? "Its look is copied" : "")
-            .accessibilityHint(state.isSelecting ? "Chooses it" : state.isChoosingSource ? "Copies its look" : state.tool == .sound ? "" : "Opens it")
+            .accessibilityHint(state.isSelecting ? "Chooses it" : state.isChoosingSource ? "Copies its look" : state.tool.isForPost ? "" : "Opens it")
             .accessibilityAddTraits(state.isSelecting && state.picks.contains(id) ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier("tile-" + id.prefix(8))
     }
@@ -169,7 +169,7 @@ struct SparesView: View {
     private var hint: String {
         if isLeaving { return canLeave ? "Let go to take it out" : "A set needs \(SetBuilder.smallest) photos" }
         if free.isEmpty { return state.isLooking ? "Looking for more" : "No others match closely enough" }
-        if state.isOpen { return "Tap one to swap it in" }
+        if state.isOpen { return "Tap one to trade places" }
         return set.photos.count < 20 ? "Tap or drag to add" : "20 is the most. Open a photo to swap it"
     }
 
@@ -180,11 +180,11 @@ struct SparesView: View {
                 Text(hint).hint(isLeaving ? Kit.alert : Kit.steel).lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("hint")
                 Spacer(minLength: 4)
                 if free.count > size { Button { withAnimation(.snappy) { state.page += 1 } } label: { Text("More").link() } }
-                PhotosPicker(selection: $picked, maxSelectionCount: max(1, 20 - set.photos.count), selectionBehavior: .ordered, matching: .images, photoLibrary: .shared()) {
+                PhotosPicker(selection: $picked, maxSelectionCount: state.isOpen ? 1 : max(1, 20 - set.photos.count), selectionBehavior: .ordered, matching: .images, photoLibrary: .shared()) {
                     Image(systemName: "plus").foregroundStyle(Kit.bone).frame(width: 44, height: 44).contentShape(.rect)
                 }
-                .disabled(set.photos.count >= 20)
-                .accessibilityLabel("Add from Photos")
+                .disabled(set.photos.count >= 20 && !state.isOpen)
+                .accessibilityLabel(state.isOpen ? "Swap with one from Photos" : "Add from Photos")
                 if let close { Button(action: close) { Text("Done").link() }.accessibilityIdentifier("closeTray") }
             }
             .frame(minHeight: 44)
@@ -242,7 +242,9 @@ struct SparesView: View {
         if new.count < ids.count { state.say(new.isEmpty ? "Already in the set, or not shared with Curator" : "Some weren't added") }
         guard !new.isEmpty else { return }
         Task {
+            state.say("Reading \(new.count == 1 ? "the photo" : "the photos")")
             await model.scanner.prepare(new, seconds: 5)
+            if state.isOpen { swap(new[0]); return }
             withAnimation(.snappy) { edit { set in set.photos = Array((set.photos + new.filter { !set.photos.contains($0) }).prefix(20)) } }
         }
     }
@@ -259,6 +261,10 @@ struct SparesView: View {
                 edit { $0.photos.append(id) }
             }
             state.selected = id
+        }
+        if state.isOpen {
+            state.isAdding = false // back to the big photo, to see how it looks
+            state.say("Swapped. Undo brings it back.")
         }
     }
 }
