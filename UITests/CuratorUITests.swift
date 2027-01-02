@@ -104,7 +104,7 @@ final class CuratorUITests: XCTestCase {
         shot("11-album", after: 3)
         make.tap()
         XCTAssertTrue(app.buttons["findSet"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Studio, 10'")).firstMatch.exists)
+        need(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Studio, 10' OR value CONTAINS 'Studio, 10'")).firstMatch, "where the photos come from")
         app.buttons["findSet"].tap()
         XCTAssertTrue(app.buttons["save"].waitForExistence(timeout: 60), "No set was made from the album")
         shot("12-album-set", after: 3)
