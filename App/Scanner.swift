@@ -132,7 +132,17 @@ final class Scanner {
         judged = order.count(where: { traits[$0]?.isJudged ?? unreadable.contains($0) })
     }
 
-    private enum Pass { case look, judge }
+    private enum Pass: Sendable { case look, judge }
+
+    private struct Job: Sendable {
+        var id: String
+        var asset: PHAsset?
+        var old: PhotoTraits?
+
+        func run(_ pass: Pass) async -> (String, PhotoTraits?) {
+            (id, pass == .look ? await Analyzer.look(id, asset, old: old) : await Analyzer.judge(id, asset, old))
+        }
+    }
 
     private func needs(_ id: String, _ pass: Pass) -> Bool {
         if unreadable.contains(id) { return false }
@@ -146,7 +156,7 @@ final class Scanner {
         if Task.isCancelled { return }
         let all = ScanOrder.order(order, favorites: Set(facts.keys))
         var at = 0
-        var twins: [String] = []
+        var twins = 0
         let began = Date()
         var done = 0, shown = Date()
         var batch: [(String, PhotoTraits?)] = []
@@ -174,26 +184,27 @@ final class Scanner {
         }
 
         let neighbors = pass == .judge ? Dictionary(uniqueKeysWithValues: zip(order.dropFirst(), order)) : [:]
-        await withTaskGroup(of: (String, PhotoTraits?).self) { group in
-            func add() -> Bool {
-                while let id = next() {
-                    if pass == .judge, let t = traits[id], let near = neighbors[id], let twin = traits[near], twin.isJudged, twin.content != nil, t.isTwin(of: twin) {
-                        var copy = t
-                        copy.copyJudgment(of: twin)
-                        traits[id] = copy
-                        unsaved[id] = copy
-                        twins.append(id)
-                        continue
-                    }
-                    busy.insert(id)
-                    let old = traits[id], asset = assets[id]
-                    group.addTask { (id, pass == .look ? await Analyzer.look(id, asset, old: old) : await Analyzer.judge(id, asset, old)) }
-                    return true
+        /// The next photo that really needs work. Shots seconds apart share one judgment.
+        func job() -> Job? {
+            while let id = next() {
+                if pass == .judge, let t = traits[id], let near = neighbors[id], let twin = traits[near], twin.isJudged, twin.content != nil, t.isTwin(of: twin) {
+                    var copy = t
+                    copy.copyJudgment(of: twin)
+                    traits[id] = copy
+                    unsaved[id] = copy
+                    twins += 1
+                    continue
                 }
-                return false
+                busy.insert(id)
+                return Job(id: id, asset: assets[id], old: traits[id])
             }
+            return nil
+        }
+        await withTaskGroup(of: (String, PhotoTraits?).self) { group in
             // Thumbnails are mostly waiting on the library, so more at once helps. The models share one chip, so it doesn't.
-            for _ in 0..<(pass == .look ? 6 : 2) where !add() { break }
+            for _ in 0..<(pass == .look ? 6 : 2) {
+                if let job = job() { group.addTask { await job.run(pass) } }
+            }
             while let one = await group.next() {
                 busy.remove(one.0)
                 batch.append(one)
@@ -202,7 +213,7 @@ final class Scanner {
                 if Task.isCancelled { continue } // let the ones in progress finish
                 // A hot phone gets a rest.
                 if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { try? await Task.sleep(for: .seconds(1)) }
-                _ = add()
+                if let job = job() { group.addTask { await job.run(pass) } }
             }
             show()
         }
@@ -210,7 +221,7 @@ final class Scanner {
         if done >= 30, seconds > 0.5 {
             let rate = Double(done) / seconds
             if pass == .look { lookRate = rate; UserDefaults.standard.set(rate, forKey: "lookRate") } else { judgeRate = rate; UserDefaults.standard.set(rate, forKey: "judgeRate") }
-            Analyzer.log.notice("SCAN \(pass == .look ? "look" : "judge", privacy: .public) \(done, privacy: .public) photos \(seconds, format: .fixed(precision: 1), privacy: .public)s twins \(twins.count, privacy: .public)")
+            Analyzer.log.notice("SCAN \(pass == .look ? "look" : "judge", privacy: .public) \(done, privacy: .public) photos \(seconds, format: .fixed(precision: 1), privacy: .public)s twins \(twins, privacy: .public)")
         }
     }
 
@@ -250,13 +261,14 @@ final class Scanner {
     private func each(_ ids: [String], at once: Int, until end: Date, progress: (Int) -> Void = { _ in }, work: @escaping @Sendable (String, PHAsset?, PhotoTraits?) async -> PhotoTraits?) async {
         var waiting = ids.makeIterator()
         var done = 0
+        func job() -> Job? {
+            guard Date() < end, let id = waiting.next() else { return nil }
+            return Job(id: id, asset: assets[id], old: traits[id])
+        }
         await withTaskGroup(of: (String, PhotoTraits?).self) { group in
-            func add() {
-                guard Date() < end, let id = waiting.next() else { return }
-                let old = traits[id], asset = assets[id]
-                group.addTask { (id, await work(id, asset, old)) }
+            for _ in 0..<once {
+                if let job = job() { group.addTask { (job.id, await work(job.id, job.asset, job.old)) } }
             }
-            for _ in 0..<once { add() }
             var batch: [(String, PhotoTraits)] = []
             while let (id, t) = await group.next() {
                 if let t { batch.append((id, t)) }
@@ -266,7 +278,7 @@ final class Scanner {
                     batch = []
                     progress(done)
                 }
-                add()
+                if let job = job() { group.addTask { (job.id, await work(job.id, job.asset, job.old)) } }
             }
             for (id, t) in batch { traits[id] = t; unsaved[id] = t }
         }
