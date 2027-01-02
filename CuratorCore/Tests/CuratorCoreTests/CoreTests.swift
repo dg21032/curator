@@ -203,6 +203,88 @@ final class CoreTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 20) // not optimized here; the app's build is many times faster
     }
 
+    // MARK: Scanning
+
+    func testSetsWorkBeforeTheModelsHaveRun() {
+        let quick = library().map { full -> PhotoTraits in
+            var t = full
+            t.content = nil; t.level = 0; t.quality = 0
+            return t
+        }
+        for lens in [Lens.blend, .color, .edit] {
+            let set = SetBuilder(photos: quick).build(SetRequest(lens: lens, count: 6))
+            XCTAssertEqual(Set((set?.ids ?? []).map { $0.prefix(4) }).count, 1, "\(lens)")
+        }
+        XCTAssertNil(SetBuilder(photos: quick).build(SetRequest(lens: .subject, count: 6)))
+    }
+
+    func testShotsSecondsApartShareOneJudgment() {
+        var a = photo("a", pixels(0.9, 0.5, 0.2), day: 1, content: subject(1), quality: 0.6)
+        a.level = 1
+        var b = PhotoTraits(look: pixels(0.9, 0.5, 0.2), id: "b", date: a.date!.addingTimeInterval(1), aspect: 0.75, modified: nil)
+        XCTAssertFalse(b.isJudged)
+        XCTAssertTrue(b.isTwin(of: a))
+        b.copyJudgment(of: a)
+        XCTAssertTrue(b.isJudged); XCTAssertFalse(b.isDetailed)
+        XCTAssertLessThan(b.quality, a.quality)
+        XCTAssertFalse(PhotoTraits(look: pixels(0.2, 0.5, 0.9), id: "c", date: a.date, aspect: 0.75, modified: nil).isTwin(of: a))
+        XCTAssertFalse(PhotoTraits(look: pixels(0.9, 0.5, 0.2), id: "d", date: a.date!.addingTimeInterval(60), aspect: 0.75, modified: nil).isTwin(of: a))
+    }
+
+    func testTheLogKeepsEverythingThroughACrash() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let log = TraitLog(file: folder.appendingPathComponent("traits.log"))
+        XCTAssertTrue(log.load().traits.isEmpty)
+        let all = library()
+        try log.add(Array(all[0..<10])); try log.add(Array(all[10..<20]))
+        var changed = all[0]
+        changed.quality = 0.9
+        try log.add([changed])
+        var found = log.load()
+        XCTAssertEqual(found.traits.count, 20); XCTAssertEqual(found.written, 21)
+        XCTAssertEqual(found.traits[changed.id]?.quality, 0.9)
+        // The app is closed in the middle of writing.
+        try log.add(Array(all[20..<30]))
+        let whole = try Data(contentsOf: log.file)
+        try whole.prefix(whole.count - 50).write(to: log.file)
+        found = log.load()
+        XCTAssertEqual(found.traits.count, 20)
+        try log.rewrite(Array(found.traits.values)); try log.add(Array(all[20..<30]))
+        XCTAssertEqual(log.load().traits.count, 30)
+    }
+
+    func testMeasurementsFromTheFirstVersionStillLoad() throws {
+        // Before levels, every photo had everything.
+        let old = try JSONEncoder().encode(library()[0])
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("level"))
+        XCTAssertTrue(try JSONDecoder().decode(PhotoTraits.self, from: old).isDetailed)
+    }
+
+    func testScanningStartsNewThenFavoritesThenEverywhere() {
+        let ids = (0..<1000).map(String.init)
+        let order = ScanOrder.order(ids, favorites: ["700", "5"], newest: 10)
+        XCTAssertEqual(Set(order), Set(ids)); XCTAssertEqual(order.count, 1000)
+        XCTAssertEqual(Array(order.prefix(11)), ids.prefix(10) + ["700"])
+        let early = order[11..<40].compactMap { Int($0) }
+        XCTAssertGreaterThan(early.max()!, 900)
+        XCTAssertLessThan(early.min()!, 150)
+        XCTAssertEqual(ScanOrder.order([], favorites: []), [])
+    }
+
+    func testTripsAreFoundAwayFromHome() {
+        func day(_ d: Double) -> Date { Date(timeIntervalSince1970: 1_700_000_000 + d * 86400) }
+        var all = (0..<40).map { Place(id: "home\($0)", date: day(Double($0) * 3), latitude: 40.7, longitude: -74) }
+        all += (0..<12).map { Place(id: "rome\($0)", date: day(50.2 + Double($0) * 0.1), latitude: 41.9, longitude: 12.5) }
+        all += (0..<9).map { Place(id: "paris\($0)", date: day(80.2 + Double($0) * 0.05), latitude: 48.9, longitude: 2.35) }
+        all += (0..<3).map { Place(id: "few\($0)", date: day(100.2 + Double($0) * 0.1), latitude: 34, longitude: -118) }
+        let trips = Trips.find(all)
+        XCTAssertEqual(trips.map { $0.ids.count }, [9, 12])
+        XCTAssertTrue(trips[1].ids.allSatisfy { $0.hasPrefix("rome") })
+        XCTAssertEqual(trips[1].distance, 6900, accuracy: 100)
+        XCTAssertTrue(Trips.find([]).isEmpty)
+    }
+
     // MARK: Words and songs
 
     func testTitlesSayWhatIsThere() {

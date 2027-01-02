@@ -95,6 +95,8 @@ public struct SetBuilder: Sendable {
     /// The best new set for a request, in the order to post it. Nil when the library doesn't have one.
     public func build(_ request: SetRequest) -> BuiltSet? {
         var pool = usable(excluding: request.excluded)
+        // Without the models there's no telling what a photo shows.
+        if request.lens == .subject { pool.removeAll { $0.content == nil && $0.labels.isEmpty } }
         if let seed = request.seed {
             // A photo chosen by hand is always allowed.
             guard let start = self[seed] else { return nil }

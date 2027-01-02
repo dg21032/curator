@@ -48,6 +48,10 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
     /// The point to keep when cropping, from the top left, 0 to 1.
     public var focusX: Float
     public var focusY: Float
+    /// How much has been measured. Nil in photos saved before this existed, which had everything.
+    public var level: Int?
+    /// When the photo was last changed, to notice edits.
+    public var modified: Date?
 
     public init(id: String, date: Date?, aspect: Float, palette: [Swatch], grade: Grade, content: ContentPrint?, labels: [String],
                 quality: Float, isUtility: Bool, faces: Int, focusX: Float = 0.5, focusY: Float = 0.5) {
@@ -63,6 +67,40 @@ public struct PhotoTraits: Codable, Identifiable, Hashable, Sendable {
         self.faces = faces
         self.focusX = focusX
         self.focusY = focusY
+    }
+
+    /// Level 0: color, edit and date, from a tiny thumbnail and without any model.
+    public init(look pixels: [Lab], id: String, date: Date?, aspect: Float, modified: Date?) {
+        self.init(id: id, date: date, aspect: aspect, palette: Palette.extract(from: pixels), grade: Grade(pixels: pixels),
+                  content: nil, labels: [], quality: 0, isUtility: false, faces: 0)
+        level = 0
+        self.modified = modified
+    }
+
+    /// Level 1 adds what the photo shows and how good it is. Every photo gets this, in the second pass.
+    public var isJudged: Bool { (level ?? 2) >= 1 }
+    /// Level 2 adds labels, faces and where to crop. Only photos in a set need it.
+    public var isDetailed: Bool { (level ?? 2) >= 2 }
+
+    /// Takes a new look at an edited photo and keeps everything that an edit doesn't change.
+    public mutating func lookAgain(_ new: PhotoTraits) {
+        palette = new.palette
+        grade = new.grade
+        aspect = new.aspect
+        modified = new.modified
+    }
+
+    /// Shots seconds apart that look the same don't each need the models. Slightly worse, so the measured one wins.
+    public mutating func copyJudgment(of twin: PhotoTraits) {
+        content = twin.content
+        quality = twin.quality - 0.01
+        isUtility = twin.isUtility
+        level = 1
+    }
+
+    public func isTwin(of other: PhotoTraits) -> Bool {
+        guard let date, let when = other.date, abs(date.timeIntervalSince(when)) <= 3, abs(aspect - other.aspect) < 0.01 else { return false }
+        return Palette.distance(palette, other.palette) < 0.02 && grade.distance(to: other.grade) < 0.15
     }
 
     /// Reads 8-bit RGBA pixels. A picture about 64 pixels wide is enough for color.
