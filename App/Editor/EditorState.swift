@@ -94,6 +94,8 @@ final class EditorState {
     func findSpares(_ set: PhotoSet, _ model: AppModel) async {
         isLooking = true
         try? await Task.sleep(for: .seconds(0.25)) // several changes in a row only need one search
+        // Right after launch there's nothing to choose from yet.
+        while !model.scanner.hasListed || (model.traits.isEmpty && model.scanner.isScanning) { try? await Task.sleep(for: .seconds(0.3)); if Task.isCancelled { return } }
         guard !Task.isCancelled else { return }
         let found = await model.alternatives(for: "", in: set, limit: 30).map(\.id)
         guard !Task.isCancelled else { return }

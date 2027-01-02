@@ -4,9 +4,6 @@ import SwiftUI
 
 struct SetsView: View {
     @Environment(AppModel.self) private var model
-    @State private var isChoosing = false
-    /// From Siri or Shortcuts.
-    @State private var words = ""
     @State private var room = Room()
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -39,15 +36,19 @@ struct SetsView: View {
             .navigationDestination(for: UUID.self) { EditorView(id: $0).id($0) }
             .safeAreaInset(edge: .bottom) { bar }
         }
-        .sheet(isPresented: $isChoosing) { MakeSetView(words: words) }
+        .sheet(item: $model.request) { MakeSetView(words: $0.words).id($0.id) }
         .onChange(of: Inbox.shared.words, initial: true) { _, new in
             guard let new else { return }
-            Inbox.shared.words = nil
-            words = new
+            model.paywall = nil
             model.tab = .sets
-            isChoosing = true
+            Task {
+                // A page that's still closing would swallow this one.
+                if model.request != nil { model.request = nil }
+                try? await Task.sleep(for: .seconds(0.7))
+                Inbox.shared.words = nil
+                model.request = .init(words: new)
+            }
         }
-        .onChange(of: isChoosing) { _, on in if !on { words = "" } }
     }
 
     /// Sets nobody asked for, so there's something to look at from the first minute.
@@ -98,7 +99,7 @@ struct SetsView: View {
 
     private var bar: some View {
         SplitBar(room: room) { countLine } button: {
-            Button("Make a set") { isChoosing = true }
+            Button("Make a set") { model.request = .init() }
                 .buttonStyle(BigButton())
                 .disabled(!model.isReady)
                 .accessibilityIdentifier("makeSet")

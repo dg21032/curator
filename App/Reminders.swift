@@ -11,7 +11,7 @@ struct PostDay: Codable, Hashable {
 /// they stop by themselves when nobody opens the app anymore.
 @MainActor
 @Observable
-final class Reminders: NSObject, UNUserNotificationCenterDelegate {
+final class Reminders: NSObject, @preconcurrency UNUserNotificationCenterDelegate {
     static let shared = Reminders()
 
     /// The set from a reminder that was tapped.
@@ -28,6 +28,9 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         last = []
         return isOn
     }
+
+    /// Looks again even if nothing changed, because the permission may have, or the last three may have gone by.
+    func lookAgain() { last = [] }
 
     func sync(_ next: PhotoSet?, _ day: PostDay?, lastPosted: Date?) {
         let now = [next?.id.uuidString, next?.title, next.map { "\($0.photos.count)" }, day.map { "\($0)" }, lastPosted.map { "\($0)" }].map { $0 ?? "" }
@@ -58,10 +61,11 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let id = (response.notification.request.content.userInfo["set"] as? String).flatMap(UUID.init(uuidString:))
-        await MainActor.run { opened = id }
+    // With a completion handler, so iOS gets its answer on the main thread, where it insists on it.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        opened = (response.notification.request.content.userInfo["set"] as? String).flatMap(UUID.init(uuidString:))
+        done()
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner]) }
 }

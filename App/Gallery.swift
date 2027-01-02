@@ -287,7 +287,7 @@ struct GalleryView: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: room.columns(narrow: 3, perSide: 3, spacing: 2, margin: 0), spacing: 2) {
+            LazyVGrid(columns: room.columns(narrow: 3, perSide: 3, spacing: 2, margin: 0), alignment: .leading, spacing: 2) {
                 ForEach(ids ?? [], id: \.self) { id in
                     Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: id, side: 300) }.clipped()
                 }

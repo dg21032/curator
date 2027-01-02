@@ -78,6 +78,9 @@ final class AppModel {
     var browsing: [Gallery] = []
     var paywall: ProReason?
     var problem: String?
+    /// The New set page, and words for it from Siri or Shortcuts.
+    struct Request: Identifiable { let id = UUID(); var words = "" }
+    var request: Request?
     /// Shown on the New set page, which covers the alert above.
     var notFound: String?
     /// Nothing clearly shows what was asked for, but there are photos that come closest.
@@ -126,7 +129,7 @@ final class AppModel {
     func openFromOutside() {
         guard loaded, let id = Reminders.shared.opened else { return }
         Reminders.shared.opened = nil
-        if set(id) != nil { paywall = nil; tab = .sets; path = [id] }
+        if set(id) != nil { paywall = nil; request = nil; tab = .sets; path = [id] }
     }
 
     private func open() async {
@@ -139,6 +142,7 @@ final class AppModel {
             #endif
             scanner.alsoNeeded = { [weak self] in self.map { Set($0.saved.sets.flatMap(\.photos)).union($0.saved.feed).union($0.saved.ready.flatMap(\.photos)) } ?? [] }
         }
+        Reminders.shared.lookAgain()
         remind()
         openFromOutside()
         scanner.start()
@@ -283,7 +287,7 @@ final class AppModel {
     @ObservationIgnored private var kept: (text: String, judged: Int, total: Int, scores: [String: Float])?
 
     private func scores(for text: String, _ wish: Wish) async -> [String: Float] {
-        if let kept, kept.text == text, kept.total == scanner.total, scanner.judged - kept.judged < max(200, kept.judged / 10) { return kept.scores }
+        if let kept, kept.text == text, kept.total == scanner.total, scanner.judged == kept.judged || (!scanner.isDone && scanner.judged - kept.judged < max(200, kept.judged / 10)) { return kept.scores }
         let found = await wishes(wish, among: scanner.order, waits: false).scores
         kept = (text, scanner.judged, scanner.total, found)
         return found
@@ -319,11 +323,13 @@ final class AppModel {
     // MARK: Sets that are ready
 
     @ObservationIgnored private var getting: Task<Void, Never>?
+    @ObservationIgnored private var triedWith: Int?
 
     /// Makes a few sets once a week without being asked, as soon as enough is known about the newest photos.
     private func getReady() async {
         let week = WeeklySets.number(of: Date())
         guard saved.readyWeek != week else { return }
+        if let triedWith, triedWith == scanner.total { return }
         while scanner.total == 0 || scanner.judged < min(scanner.total, 200) || isMaking { try? await Task.sleep(for: .seconds(1)); if Task.isCancelled || access == .denied { return } }
         await refill(week)
         // Too little was known, so it tries again once everything has been looked at.
@@ -361,7 +367,7 @@ final class AppModel {
         }.value
         for (set, _) in found { await scanner.detail(set.ids) }
         guard !found.isEmpty else {
-            if scanner.isDone { saved.readyWeek = week; save() } // nothing more will turn up this week
+            if scanner.isDone { triedWith = scanner.total } // nothing more turns up until there are other photos
             return
         }
         saved.ready = found.map { make($0, lens: $1, format: .portrait) }
@@ -458,6 +464,7 @@ final class AppModel {
         // Undo is for the photos and the style. What was saved and posted stays true.
         old.isCounted = saved.sets[i].isCounted
         old.posted = saved.sets[i].posted
+        old.caption = saved.sets[i].caption
         saved.sets[i] = old
         saveSoon()
     }

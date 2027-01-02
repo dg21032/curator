@@ -12,6 +12,8 @@ struct FeedView: View {
     @State private var hasHidden = false
     /// The order before "Best order", for a few seconds.
     @State private var before: [UUID]?
+    @State private var arranged: [UUID] = []
+    @State private var timer: Task<Void, Never>?
     @State private var note: String?
 
     var body: some View {
@@ -103,13 +105,21 @@ struct FeedView: View {
             if !planned.isEmpty { reminder }
         }
         .padding(.top, 12)
-        .onChange(of: model.saved.plan) { note = nil }
+        .onChange(of: model.saved.plan) { _, new in
+            note = nil
+            if new != arranged { before = nil } // something else changed, so going back would lose it
+        }
     }
 
     private func arrange() {
         let old = model.saved.plan
         let isNew = withAnimation(.snappy) { model.arrangePlan() }
-        if isNew { before = old; Task { try? await Task.sleep(for: .seconds(6)); before = nil } } else { note = "Already in the best order." }
+        if isNew {
+            before = old
+            arranged = model.saved.plan
+            timer?.cancel()
+            timer = Task { try? await Task.sleep(for: .seconds(6)); if !Task.isCancelled { before = nil } }
+        } else { note = "Already in the best order." }
     }
 
     private var reminder: some View {

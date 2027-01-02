@@ -199,7 +199,7 @@ final class Scanner {
         let began = Date(), pause = total > 8000 ? 1.5 : 0.4 // counting a big library takes a while
         var done = 0, shown = Date()
         var batch: [(String, PhotoTraits?)] = [], later: [String] = []
-        defer { if !later.isEmpty { first = later.reversed() } }
+        defer { if !later.isEmpty { first += later.reversed() } }
 
         func next() -> String? {
             while let id = first.popLast() {
