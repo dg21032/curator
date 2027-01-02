@@ -146,7 +146,13 @@ platform :ios do
       state = must.(call.("Get", "v1/builds/#{build['id']}/buildBetaDetail"))["data"]["attributes"]
       code, review = call.("Get", "v1/builds/#{build['id']}/betaAppReviewSubmission")
       review = code == 200 && review["data"] ? review["data"]["attributes"] : {}
-      UI.success("Build #{build['attributes']['version']}: external #{state['externalBuildState']}, review #{review['betaReviewState'] || 'none'}, submitted #{review['submittedDate'] || 'never'}")
+      UI.success("Build #{build['attributes']['version']}: internal #{state['internalBuildState']}, external #{state['externalBuildState']}, review #{review['betaReviewState'] || 'none'}, submitted #{review['submittedDate'] || 'never'}")
+    end
+    # Names and addresses stay out of these public logs.
+    must.(call.("Get", "v1/apps/#{app}/betaGroups?limit=50"))["data"].each do |g|
+      has = must.(call.("Get", "v1/betaGroups/#{g['id']}/relationships/builds?limit=50"))["data"].length
+      people = must.(call.("Get", "v1/betaGroups/#{g['id']}/betaTesters?limit=50"))["data"].map { |t| t["attributes"]["state"] }.tally
+      UI.success("Group: internal #{g['attributes']['isInternalGroup']}, gets every build #{g['attributes']['hasAccessToAllBuilds']}, builds #{has}, testers #{people}")
     end
   end
 
