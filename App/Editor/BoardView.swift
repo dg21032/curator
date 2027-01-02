@@ -62,7 +62,7 @@ struct BoardView: View {
     }
 
     private func tile(_ id: String, number: Int) -> some View {
-        Photo(id: id, format: set.format, side: 420, styling: state.isComparing ? nil : model.styling(for: id, in: set), framing: set.frames?[id])
+        Photo(id: id, format: set.format, side: 420, styling: state.isComparing ? nil : model.styling(for: id, in: set), framing: model.framing(for: id, in: set))
             .overlay(alignment: .topLeading) {
                 Text(String(format: "%02d", number)).readout(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.7))
             }
@@ -202,7 +202,7 @@ struct Held: View {
     let set: PhotoSet
 
     var body: some View {
-        Photo(id: drag.id, format: set.format, side: 420, styling: model.styling(for: drag.id, in: set), framing: set.frames?[drag.id])
+        Photo(id: drag.id, format: set.format, side: 420, styling: model.styling(for: drag.id, in: set), framing: model.framing(for: drag.id, in: set))
             .frame(width: drag.size.width, height: drag.size.height)
             .overlay { Rectangle().strokeBorder(drag.slot == nil && !drag.isSpare ? Kit.alert : Kit.signal, lineWidth: 2) }
             .scaleEffect(1.07)

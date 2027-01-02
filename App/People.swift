@@ -83,9 +83,10 @@ final class People {
         #if canImport(MediaIntelligence) && !targetEnvironment(simulator)
         guard #available(iOS 27, *) else { return }
         isWorking = true
-        defer { isWorking = false; Disk.save(record, "people") }
+        defer { isWorking = false; Disk.save(record, "people"); Disk.staysHere("people") }
         do {
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+            Disk.staysHere(Self.folder)
             let analyzer = try FaceGroupAnalyzer(workingDirectory: Self.folder)
             let here = Set(order), gone = record.seen.subtracting(here)
             if !gone.isEmpty {
@@ -99,9 +100,10 @@ final class People {
             for start in stride(from: 0, to: new.count, by: 8) {
                 if Task.isCancelled { return }
                 let part = Array(new[start..<min(start + 8, new.count)])
-                await Self.add(part, to: analyzer)
-                record.seen.formUnion(part)
-                done += part.count
+                let added = await Self.add(part, to: analyzer)
+                record.seen.formUnion(added)
+                done += added.count
+                if Task.isCancelled { return }
                 // Shows people early, then less and less often, because grouping gets slower as the library grows.
                 let batch = start / 8 + 1
                 if batch.nonzeroBitCount == 1, batch >= 8 { show(try await Self.groups(analyzer)); Disk.save(record, "people") }
@@ -135,9 +137,12 @@ final class People {
     /// The analyzer reads files, so each photo with a face is written out small, added and deleted again. They go in one at
     /// a time, because a single bad file makes it drop everything it was given with it.
     @available(iOS 27, *)
-    nonisolated private static func add(_ ids: [String], to analyzer: FaceGroupAnalyzer) async {
-        await Task.detached(priority: .utility) {
+    nonisolated private static func add(_ ids: [String], to analyzer: FaceGroupAnalyzer) async -> [String] {
+        let work = Task.detached(priority: .utility) { () -> [String] in
+            var added: [String] = []
             for id in ids {
+                if Task.isCancelled { break }
+                added.append(id)
                 guard let asset = Library.asset(id), let small = await Library.thumbnail(asset, side: 360), await Analyzer.hasFace(small),
                       let image = await Library.thumbnail(asset, side: 1200), let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.85) else { continue }
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
@@ -147,7 +152,9 @@ final class People {
                     for try await _ in try await analyzer.insertOrUpdateAssets([MediaIntelligenceImageAsset(id: .init(id), kind: .url(file))]) {}
                 } catch { Analyzer.log.error("FAILED face: \(error.localizedDescription, privacy: .public)") }
             }
-        }.value
+            return added
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
     /// Everyone in at least 3 photos, most photos first.

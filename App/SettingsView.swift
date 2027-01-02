@@ -12,6 +12,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(ProStore.self) private var pro
     @Environment(\.openURL) private var openURL
+    @State private var isDeleting = false
 
     var body: some View {
         NavigationStack {
@@ -21,38 +22,36 @@ struct SettingsView: View {
                         LabeledContent("Curator Pro", value: "On")
                         Link("Manage subscription", destination: Links.subscriptions)
                     } else {
-                        LabeledContent("Free", value: "\(model.setsLeft ?? 0) sets left this week")
+                        LabeledContent("Free", value: "\(model.setsLeft ?? 0) of 3 left to save this week")
                         Button("See Curator Pro") { model.paywall = .look }.accessibilityIdentifier("seePro")
                     }
                 }
                 Section {
                     LabeledContent("Access", value: model.access == .full ? "All photos" : "Only some")
-                    LabeledContent("Colors read", value: "\(model.scanner.looked.formatted()) of \(model.scanner.total.formatted())")
-                    LabeledContent("Looked at closely", value: "\(model.scanner.judged.formatted()) of \(model.scanner.total.formatted())")
-                    LabeledContent("With a location", value: model.scanner.spots.count.formatted())
-                    if model.scanner.lookRate > 0 {
-                        LabeledContent("Speed", value: "\(speed(model.scanner.lookRate)) colors, \(speed(model.scanner.judgeRate)) closely, each second")
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("Photos read", value: "\(model.scanner.judged.formatted()) of \(model.scanner.total.formatted())")
+                        if model.scanner.isScanning { ProgressView(value: Double(model.scanner.judged), total: Double(max(model.scanner.total, 1))) }
                     }
                     if model.scanner.canFinishInBackground { Button("Finish while I do something else") { model.scanner.finishInBackground() } }
-                    if model.access == .limited { Button("Add more photos") { addPhotos() } }
+                    if model.access == .limited { Button("Add more photos") { Library.askForMore() } }
                     Button("Change access") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
                     if !model.saved.never.isEmpty {
                         Button("Suggest \(model.saved.never.count) turned-down photos again") { model.saved.never = []; model.save() }
                     }
                 } header: { Text("Photos") } footer: {
-                    Text("Photos are looked at on this iPhone and never uploaded. Only song searches use the internet, and they send an artist's name. The rest of a scan also runs while your iPhone charges.")
+                    Text("Photos are looked at on this iPhone and never uploaded. Song ideas come from Apple over the internet, and only an artist's name and your country are sent. The rest of a scan also runs while your iPhone charges.")
                 }
                 if People.isSupported, People.shared.isOn {
                     Section {
-                        Button("Delete faces and names", role: .destructive) { Task { await People.shared.turnOff() } }
+                        Button("Delete faces and names", role: .destructive) { isDeleting = true }
+                            .confirmationDialog("Delete all faces and names?", isPresented: $isDeleting, titleVisibility: .visible) { Button("Delete", role: .destructive) { Task { await People.shared.turnOff() } } } message: { Text("The names you added can't be brought back.") }
                     } header: { Text("People") } footer: { Text("Turns off face grouping and deletes everything it kept. Your photos stay.") }
                 }
                 Section {
                     Link("Support", destination: Links.support)
                     Link("Privacy policy", destination: Links.privacy)
                     Link("Terms of use", destination: Links.terms)
-                    Link("Place names from GeoNames (CC BY 4.0)", destination: URL(string: "https://www.geonames.org")!)
-                    Link("Photo and word matching by TinyCLIP (MIT)", destination: URL(string: "https://github.com/microsoft/Cream/tree/main/TinyCLIP")!)
+                    NavigationLink("Licenses") { LicensesView() }
                     LabeledContent("Version", value: "\(info("CFBundleShortVersionString")) (\(info("CFBundleVersion")))")
                 }
             }
@@ -62,12 +61,39 @@ struct SettingsView: View {
         }
     }
 
-    private func speed(_ rate: Double) -> String { rate > 0 ? rate.formatted(.number.precision(.fractionLength(rate < 10 ? 1 : 0))) : "–" }
     private func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
+}
 
-    private func addPhotos() {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        guard let top = scene?.keyWindow?.rootViewController else { return }
-        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top) { _ in Task { @MainActor in model.scanner.start() } }
+/// Work by others that Curator is built on, with the notices their licenses ask for.
+private struct LicensesView: View {
+    var body: some View {
+        List {
+            Section("TinyCLIP") {
+                Link("Microsoft, MIT License", destination: URL(string: "https://github.com/microsoft/Cream/tree/main/TinyCLIP")!)
+                Text("Matches photos to words. Converted to Core ML.").font(.subheadline)
+                Text(Self.mit).font(.footnote).foregroundStyle(Color.quiet)
+            }
+            Section("GeoNames") {
+                Link("geonames.org", destination: URL(string: "https://www.geonames.org")!)
+                Link("Creative Commons Attribution 4.0", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!)
+                Text("Place names. Shortened to larger towns, and stored in a smaller format.").font(.subheadline)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.paper)
+        .navigationTitle("Licenses")
+        .navigationBarTitleDisplayMode(.inline)
     }
+
+    private static let mit = """
+    MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+    """
 }

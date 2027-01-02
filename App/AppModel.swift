@@ -16,6 +16,9 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     var posted: Date?
     /// What was typed when it was made.
     var wish: String?
+    /// False until it's saved or shared for the first time, which is what the free plan counts. Nil in sets from before that,
+    /// which were counted when they were made.
+    var isCounted: Bool?
     /// Nil in sets from before there was more than `matchEdit`.
     var look: Look?
     /// Crops that were moved by hand.
@@ -32,6 +35,28 @@ struct Saved: Codable {
     var sets: [PhotoSet] = []
     var never: Set<String> = []
     var feed: [String] = []
+    /// Sets that are going to be posted, next one first.
+    var plan: [UUID] = []
+    /// Sets Curator made by itself, and the week it did.
+    var ready: [PhotoSet] = []
+    var readyWeek: Int?
+
+    init() {}
+
+    /// Reads whatever it can. One set that can't be read never costs the others.
+    init(from decoder: Decoder) throws {
+        struct Maybe: Decodable {
+            var set: PhotoSet?
+            init(from decoder: Decoder) throws { set = try? PhotoSet(from: decoder) }
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sets = (try c.decodeIfPresent([Maybe].self, forKey: .sets) ?? []).compactMap(\.set)
+        never = (try? c.decodeIfPresent(Set<String>.self, forKey: .never)) ?? []
+        feed = (try? c.decodeIfPresent([String].self, forKey: .feed)) ?? []
+        plan = (try? c.decodeIfPresent([UUID].self, forKey: .plan)) ?? []
+        ready = ((try? c.decodeIfPresent([Maybe].self, forKey: .ready)) ?? []).compactMap(\.set)
+        readyWeek = try? c.decodeIfPresent(Int.self, forKey: .readyWeek)
+    }
 }
 
 @MainActor
@@ -49,6 +74,8 @@ final class AppModel {
     var problem: String?
     /// Shown on the New set page, which covers the alert above.
     var notFound: String?
+    /// Nothing clearly shows what was asked for, but there are photos that come closest.
+    var hasCloser = false
 
     let scanner = Scanner.shared
     var traits: [String: PhotoTraits] { scanner.traits }
@@ -65,14 +92,6 @@ final class AppModel {
     /// Counts up while a set from an album or a trip gets its photos ready.
     private(set) var preparing: (done: Int, of: Int)?
     var setsLeft: Int? { pro.isPro ? nil : weekly.left() }
-
-    /// Opens the Pro page once the sheet in front has closed. iOS drops it otherwise.
-    func showPro(_ reason: ProReason) {
-        Task {
-            try? await Task.sleep(for: .seconds(0.6))
-            paywall = reason
-        }
-    }
 
     // MARK: Starting
 
@@ -101,16 +120,21 @@ final class AppModel {
         if !loaded {
             loaded = true
             weekly = Keychain.load(WeeklySets.self, "weekly") ?? WeeklySets()
-            saved = Disk.load(Saved.self, "saved") ?? Saved()
+            if let old = Disk.load(Saved.self, "saved") { saved = old } else { Disk.keepCopy("saved") }
+            #if DEBUG
+            if UserDefaults.standard.object(forKey: "used") != nil { weekly = WeeklySets(); for _ in 0..<UserDefaults.standard.integer(forKey: "used") { weekly.use() } }
+            #endif
+            scanner.alsoNeeded = { [weak self] in self.map { Set($0.saved.sets.flatMap(\.photos)).union($0.saved.feed).union($0.saved.ready.flatMap(\.photos)) } ?? [] }
         }
         scanner.start()
+        if getting == nil { getting = Task { await getReady(); getting = nil } }
         #if DEBUG
         await showForPictures()
         #endif
     }
 
     #if DEBUG
-    /// Opens a page with sample sets in it, for pictures: -show set, sets or feed.
+    /// Opens a page with sample sets in it, for pictures: -show set, sets or feed. -used 3 starts with the week's free sets gone.
     func showForPictures() async {
         if UserDefaults.standard.bool(forKey: "sampleAlbums") { await Library.makeSampleAlbums() }
         guard let page = UserDefaults.standard.string(forKey: "show") else { return }
@@ -118,6 +142,7 @@ final class AppModel {
         if saved.sets.isEmpty { for lens in [Lens.color, .edit, .blend, .moment] { _ = await makeSet(lens: lens, count: 7, format: .portrait) } }
         if page == "feed" { saved.feed = Array(scanner.order.prefix(6)); tab = .feed }
         if page == "browse" || page == "gallery" { tab = .browse }
+        if page == "feed" { saved.plan = saved.sets.prefix(2).map(\.id) }
         if page == "set", let first = saved.sets.last { path = [first.id] }
     }
     #endif
@@ -131,8 +156,10 @@ final class AppModel {
 
     // MARK: Sets
 
-    private var builder: SetBuilder {
-        SetBuilder(photos: scanner.photos())
+    /// The whole library, and any photo that was picked by hand from outside it.
+    private func builder(with more: [String] = []) -> SetBuilder {
+        let all = scanner.photos(), known = more.isEmpty ? [] : Set(all.map(\.id))
+        return SetBuilder(photos: all + scanner.photos(more.filter { !known.contains($0) }))
     }
 
     /// Posted photos don't come back, and neither do the ones someone turned down.
@@ -145,71 +172,188 @@ final class AppModel {
         saved.sets.filter { $0.posted != nil }.sorted { $0.posted! > $1.posted! }.compactMap(\.photos.first) + saved.feed
     }
 
-    func makeSet(lens: Lens, count: Int, format: Format, seed: String? = nil, source: [String]? = nil, wish text: String = "", fitFeed: Bool = false) async -> PhotoSet? {
+    /// `anyway` takes the closest photos when nothing clearly shows what was asked for. Cancelling the task stops it.
+    func makeSet(lens: Lens, count: Int, format: Format, seeds: [String] = [], source: [String]? = nil, wish text: String = "", fitFeed: Bool = false, anyway: Bool = false) async -> PhotoSet? {
         guard !isMaking else { return nil }
-        guard setsLeft != 0 else { return nil }
         notFound = nil
+        hasCloser = false
         isMaking = true
-        defer { isMaking = false }
-        if let seed { await scanner.prepare([seed], seconds: 5) }
+        defer { isMaking = false; preparing = nil }
+        if !seeds.isEmpty { await scanner.prepare(seeds, seconds: 5) }
         if let source {
             preparing = (0, source.count)
             await scanner.prepare(source, seconds: 12) { preparing = ($0, source.count) }
             preparing = nil
         }
-        let wish = Wish(text, here: scanner.here)
-        let wished = await wishes(wish, among: source ?? scanner.order)
+        if Task.isCancelled { return nil }
+        let wish = Wish(text, here: scanner.here), quoted = "“\(text.trimmingCharacters(in: .whitespacesAndNewlines))”", excluded = self.excluded
+        if wish.isUnclear { notFound = "\(quoted) doesn't say what to look for. Name a subject, a place, a color or a time."; return nil }
+        if wish.isForeign { notFound = "Curator only understands English for now."; return nil }
+        let (wished, sure) = await wishes(wish, among: source ?? scanner.order)
+        if Task.isCancelled { return nil }
+        let isLoose = wish.isLoose || anyway, hasSubject = !wish.subjects.isEmpty
         if !wish.isEmpty {
-            let fits = SetBuilder.fitting(scanner.photos(source).filter { !excluded.contains($0.id) }, wished, isLoose: wish.isLoose).count
-            guard fits >= SetBuilder.smallest else {
+            let later = wish.needsPhrase && !scanner.isDone ? " Curator has looked closely at \(scanner.judged.formatted()) of \(scanner.total.formatted()) photos so far, so try again in a while." : ""
+            let fits = SetBuilder.fitting(scanner.photos(source).filter { !excluded.contains($0.id) }, wished, isLoose: isLoose, hasSubject: hasSubject).count
+            guard fits >= SetBuilder.smallest || (!wished.values.contains { $0 > 0.15 } ? false : hasSubject && !anyway) else {
                 if !wish.places.isEmpty, !(source ?? scanner.order).contains(where: { id in scanner.spots[id].map { spot in wish.places.contains { $0.contains(spot) } } ?? false }) {
                     notFound = "None of your photos say they were taken in \(wish.places.map(\.name).joined(separator: " or ")). \(scanner.spots.count.formatted()) of \(scanner.total.formatted()) have a location."
                     return nil
                 }
-                notFound = (fits == 0 ? "No photos fit" : fits == 1 ? "Only 1 photo fits" : "Only \(fits) photos fit") + " “\(text.trimmingCharacters(in: .whitespaces))”" + (source == nil ? "" : " here") + ". " + (wish.needsPhrase && !scanner.isDone ? "Curator has looked closely at \(scanner.judged.formatted()) of \(scanner.total.formatted()) photos so far, so try again in a while." : "Try fewer or other words.")
+                notFound = (fits == 0 ? "No photos fit" : fits == 1 ? "Only 1 photo fits" : "Only \(fits) photos fit") + " \(quoted)" + (source == nil ? "" : " here") + "." + (later.isEmpty ? " Try fewer or other words." : later)
+                return nil
+            }
+            if hasSubject, !anyway, sure < SetBuilder.smallest || fits < SetBuilder.smallest {
+                notFound = (sure == 0 ? "No photo clearly shows" : sure == 1 ? "Only 1 photo clearly shows" : "Only \(sure) photos clearly show") + " \(quoted)." + later
+                hasCloser = true
                 return nil
             }
         }
-        var request = SetRequest(lens: lens, count: count, seed: seed, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
+        var request = SetRequest(lens: lens, count: count, seeds: seeds, excluded: excluded, earlier: saved.sets.map { Set($0.photos) },
                                  feed: fitFeed ? feed.prefix(12).compactMap { traits[$0] } : [], wished: wished, roll: UInt64(Date().timeIntervalSince1970 * 10))
-        request.isLoose = wish.isLoose
+        request.isLoose = isLoose
+        request.hasSubject = hasSubject
+        request.isWhole = source != nil || !wish.facts.isEmpty
         let wanted = request
-        let builder = source.map { ids in SetBuilder(photos: scanner.photos(ids + (seed.map { ids.contains($0) ? [] : [$0] } ?? []))) } ?? self.builder
-        guard let built = await Task.detached(priority: .userInitiated, operation: { builder.build(wanted) }).value else {
-            notFound = !wish.isEmpty ? "The photos that fit those words don't look alike enough for a set. Try another kind, or other words." : seed == nil ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
-                : "Nothing else in your library goes with that photo closely enough. Try another kind of match."
-            return nil // nothing found, nothing counted
+        let builder = source.map { ids in SetBuilder(photos: scanner.photos(ids + seeds.filter { !ids.contains($0) })) } ?? self.builder(with: seeds)
+        let built = await Task.detached(priority: .userInitiated, operation: { builder.build(wanted) }).value
+        if Task.isCancelled { return nil }
+        guard let built else {
+            notFound = lens == .story && wish.isEmpty && source == nil ? "Curator needs a few days with \(count) or more photos for a story. Try fewer photos."
+                : !wish.isEmpty ? "The photos that fit those words don't look alike enough for a set. Try Story, which doesn't need them to."
+                : seeds.isEmpty ? "Curator couldn't find a new set like that. Try another kind, or fewer photos."
+                : "Nothing else in your library goes with \(seeds.count == 1 ? "that photo" : "those photos") closely enough. Try another kind of match."
+            return nil
         }
         await scanner.detail(built.ids)
-        var set = PhotoSet(title: Words.title(for: built.ids.compactMap { traits[$0] }, lens: lens), lens: lens, photos: built.ids, match: built.match, format: format)
+        if Task.isCancelled { return nil }
+        var set = make(built, lens: lens, format: format)
         if !wish.isEmpty {
             let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
             set.wish = words
             set.title = words.prefix(1).uppercased() + words.dropFirst().prefix(48)
         }
         saved.sets.insert(set, at: 0)
-        if !pro.isPro, !built.isRepeat {
-            weekly.use()
-            Keychain.save(weekly, "weekly")
-        }
         save()
         return set
     }
 
-    /// How well photos fit what was typed.
-    private func wishes(_ wish: Wish, among ids: [String]) async -> [String: Float] {
-        guard !wish.isEmpty else { return [:] }
-        async let words = Task.detached { Meanings.of(wish.subjects) }.value
+    private func make(_ built: BuiltSet, lens: Lens, format: Format) -> PhotoSet {
+        var set = PhotoSet(title: Words.title(for: built.ids.compactMap { traits[$0] }, lens: lens), lens: lens, photos: built.ids, match: built.match, format: format, isCounted: false)
+        if lens == .story, let place = place(of: built.ids) { set.title = "\(place), \(set.title)" }
+        return set
+    }
+
+    /// The town or country most of these are from.
+    func place(of ids: [String]) -> String? {
+        let spots = ids.compactMap { scanner.spots[$0] }
+        return spots.count * 2 >= ids.count ? Atlas.shared.name(for: spots) : nil
+    }
+
+    /// How well photos fit what was typed, and how many of them clearly show it.
+    private func wishes(_ wish: Wish, among ids: [String]) async -> (scores: [String: Float], sure: Int) {
+        guard !wish.isEmpty else { return ([:], 0) }
+        async let words = Task.detached { Meanings.of(wish.subjects + wish.avoided.flatMap { $0.split(separator: " ").map(String.init) }) }.value
         async let read = Task.detached { wish.needsPhrase ? Topic.phrase(wish.phrase) : nil }.value
-        let (meanings, phrase) = await (words, read)
-        if wish.needsPhrase {
+        async let out = Task.detached { wish.avoided.compactMap { Topic.phrase($0) } }.value
+        let (meanings, phrase, against) = await (words, read, out)
+        if wish.needsPhrase || !wish.avoided.isEmpty {
             // What's in a photo is only known after the second pass, so the ones from the right time go first.
-            let facts = wish.facts
-            let waiting = ids.filter { id in traits[id].map { !$0.isCurrent && (facts.isEmpty || facts.score($0, spot: scanner.spots[id], meanings: [:]) ?? 0 > 0) } ?? false }
+            let facts = wish.facts, known = traits, spots = scanner.spots
+            let waiting = await Task.detached { ids.filter { id in known[id].map { !$0.isCurrent && (facts.isEmpty || facts.score($0, spot: spots[id], meanings: [:]) ?? 0 > 0) } ?? false } }.value
             await scanner.prepare(Array(waiting.prefix(1500)), seconds: 10)
         }
-        return Dictionary(ids.compactMap { id in traits[id].flatMap { t in wish.score(t, spot: scanner.spots[id], match: phrase.flatMap { Topic.match(t, $0) }, meanings: meanings) }.map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
+        let known = traits, spots = scanner.spots
+        return await Task.detached(priority: .userInitiated) {
+            var scores: [String: Float] = [:], sure = 0
+            for id in ids {
+                guard let t = known[id] else { continue }
+                let match = phrase.flatMap { Topic.match(t, $0) }
+                guard let score = wish.score(t, spot: spots[id], match: match, against: against.compactMap { Topic.match(t, $0) }.max(), meanings: meanings) else { continue }
+                scores[id] = score
+                if score > 0, wish.evidence(t, match: match, meanings: meanings) >= Wish.sure { sure += 1 }
+            }
+            return (scores, sure)
+        }.value
     }
+
+    // MARK: Sets that are ready
+
+    @ObservationIgnored private var getting: Task<Void, Never>?
+
+    /// Makes a few sets once a week without being asked, as soon as enough is known about the newest photos.
+    private func getReady() async {
+        let week = WeeklySets.number(of: Date())
+        guard saved.readyWeek != week else { return }
+        while scanner.total == 0 || scanner.judged < min(scanner.total, 200) || isMaking { try? await Task.sleep(for: .seconds(1)); if Task.isCancelled || access == .denied { return } }
+        await refill(week)
+    }
+
+    func newReady() { if getting == nil { getting = Task { await refill(WeeklySets.number(of: Date())); getting = nil } } }
+    private(set) var isGettingReady = false
+
+    private func refill(_ week: Int) async {
+        isGettingReady = true
+        defer { isGettingReady = false }
+        let known = scanner.photos().filter(\.isCurrent), out = excluded
+        let past = (saved.sets + saved.ready).map { Set($0.photos) }, roll = UInt64(Date().timeIntervalSince1970)
+        let found = await Task.detached(priority: .utility) { () -> [(BuiltSet, Lens)] in
+            var made: [(BuiltSet, Lens)] = [], earlier = past
+            let new = SetBuilder(photos: Array(known.prefix(1500))), all = SetBuilder(photos: known)
+            for (lens, builder, count) in [(Lens.story, all, 10), (.blend, new, 7), (.color, all, 7)] {
+                guard let set = builder.build(SetRequest(lens: lens, count: count, excluded: out.union(made.flatMap(\.0.ids)), earlier: earlier, roll: roll)), set.ids.count >= 4 else { continue }
+                made.append((set, lens))
+                earlier.append(Set(set.ids))
+            }
+            return made
+        }.value
+        for (set, _) in found { await scanner.detail(set.ids) }
+        if !found.isEmpty { saved.ready = found.map { make($0, lens: $1, format: .portrait) } }
+        saved.readyWeek = week
+        save()
+    }
+
+    /// Opening one puts it with the other sets.
+    func keep(_ set: PhotoSet) {
+        saved.ready.removeAll { $0.id == set.id }
+        if self.set(set.id) == nil { saved.sets.insert(set, at: 0) }
+        save()
+        path = [set.id]
+    }
+
+    func turnDown(_ set: PhotoSet) { saved.ready.removeAll { $0.id == set.id }; save() }
+
+    // MARK: The free plan
+
+    /// Saving the same set again is free.
+    func canExport(_ set: PhotoSet) -> Bool { set.isCounted != false || setsLeft != 0 }
+
+    func exported(_ id: UUID) {
+        guard set(id)?.isCounted == false else { return }
+        change(id) { $0.isCounted = true }
+        if !pro.isPro {
+            weekly.use()
+            Keychain.save(weekly, "weekly")
+        }
+    }
+
+    // MARK: The plan for the feed
+
+    var planned: [PhotoSet] { saved.plan.compactMap { id in saved.sets.first { $0.id == id && $0.posted == nil } } }
+
+    func plan(_ id: UUID, _ on: Bool) {
+        saved.plan.removeAll { $0 == id }
+        if on { saved.plan.insert(id, at: 0) }
+        save()
+    }
+
+    func movePlanned(_ id: UUID, to target: UUID) {
+        guard let to = saved.plan.firstIndex(of: target), saved.plan.contains(id) else { return }
+        saved.plan = Board.moved(saved.plan, id, to: to)
+        save()
+    }
+
+    // MARK: Changing sets
 
     func set(_ id: UUID) -> PhotoSet? { saved.sets.first { $0.id == id } }
 
@@ -217,7 +361,13 @@ final class AppModel {
         guard let i = saved.sets.firstIndex(where: { $0.id == id }) else { return }
         let before = saved.sets[i].photos
         edit(&saved.sets[i])
-        if saved.sets[i].photos != before { saved.sets[i].match = SetBuilder(photos: photos(saved.sets[i])).match(of: saved.sets[i].photos) }
+        let now = saved.sets[i].photos, known = photos(saved.sets[i])
+        if now != before {
+            // Right after launch the measurements aren't loaded yet, and the old numbers are better than wrong ones.
+            if known.count == now.count { saved.sets[i].match = SetBuilder(photos: known).match(of: now) }
+            let new = now.filter { !before.contains($0) }
+            if !new.isEmpty { Task { await scanner.detail(new) } } // where to crop
+        }
         save()
     }
 
@@ -230,18 +380,27 @@ final class AppModel {
 
     func delete(_ id: UUID) {
         path.removeAll { $0 == id }
+        saved.plan.removeAll { $0 == id }
         saved.sets.removeAll { $0.id == id }
         save()
+    }
+
+    /// Photos that were deleted, or that Curator isn't allowed to see anymore.
+    func gone(from set: PhotoSet) -> [String] { set.photos.filter { Library.asset($0) == nil } }
+
+    func reorder(_ set: inout PhotoSet, by order: ([PhotoTraits]) -> [PhotoTraits]) {
+        let sorted = order(photos(set)).map(\.id), known = Set(sorted)
+        set.photos = sorted + set.photos.filter { !known.contains($0) } // never loses one that isn't measured yet
     }
 
     func photos(_ set: PhotoSet) -> [PhotoTraits] { set.photos.compactMap { traits[$0] } }
 
     func alternatives(for photo: String, in set: PhotoSet, limit: Int = 12) async -> [PhotoTraits] {
-        var builder = self.builder
+        var builder = self.builder()
         let excluded = self.excluded
         if let text = set.wish {
             let wish = Wish(text, here: scanner.here)
-            let fitting = SetBuilder.fitting(builder.photos, await wishes(wish, among: scanner.order), isLoose: wish.isLoose), here = Set(fitting.map(\.id))
+            let fitting = SetBuilder.fitting(builder.photos, await wishes(wish, among: scanner.order).scores, isLoose: wish.isLoose, hasSubject: !wish.subjects.isEmpty), here = Set(fitting.map(\.id))
             builder = SetBuilder(photos: fitting + set.photos.filter { !here.contains($0) }.compactMap { traits[$0] })
         }
         let found = builder
@@ -265,8 +424,12 @@ final class AppModel {
 
     /// Writes the finished pictures to a temporary folder, in order.
     func export(_ set: PhotoSet, progress: @escaping (Int) -> Void) async -> [URL] {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(set.id)", isDirectory: true)
-        try? FileManager.default.removeItem(at: folder)
+        // Each in its own folder, because Photos or another app may still be reading the last one.
+        let all = FileManager.default.temporaryDirectory.appendingPathComponent("exports", isDirectory: true)
+        for old in (try? FileManager.default.contentsOfDirectory(at: all, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            if let made = try? old.resourceValues(forKeys: [.creationDateKey]).creationDate, Date().timeIntervalSince(made) > 3600 { try? FileManager.default.removeItem(at: old) }
+        }
+        let folder = all.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var files: [URL] = []
         for (i, id) in set.photos.enumerated() {
@@ -285,6 +448,21 @@ enum Disk {
     static func load<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
         (try? Data(contentsOf: file(name))).flatMap { try? PropertyListDecoder().decode(type, from: $0) }
     }
+
+    /// Sets a file aside that couldn't be read, so the next save doesn't replace it.
+    static func keepCopy(_ name: String) {
+        let old = file(name)
+        guard FileManager.default.fileExists(atPath: old.path) else { return }
+        try? FileManager.default.copyItem(at: old, to: URL.applicationSupportDirectory.appendingPathComponent("\(name)-\(Int(Date().timeIntervalSince1970)).plist"))
+    }
+
+    /// Keeps a file or folder out of iCloud and computer backups.
+    static func staysHere(_ url: URL) {
+        var url = url, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+    static func staysHere(_ name: String) { staysHere(file(name)) }
 
     static func save<T: Encodable>(_ value: T, _ name: String) {
         let encoder = PropertyListEncoder()

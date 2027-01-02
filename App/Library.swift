@@ -1,4 +1,5 @@
 import Photos
+import PhotosUI
 import UIKit
 
 /// Everything Curator does with the photo library.
@@ -21,6 +22,15 @@ enum Library {
             if !own.contains(asset.localIdentifier) { all.append(asset) }
         }
         return all
+    }
+
+    /// Apple's page for choosing more photos, when only some are allowed.
+    @MainActor
+    static func askForMore() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        guard var top = scene?.keyWindow?.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top) { _ in Task { @MainActor in Scanner.shared.start() } }
     }
 
     static func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
@@ -48,22 +58,55 @@ enum Library {
 
     static func picture(_ id: String, side: CGFloat) async -> UIImage? {
         guard let asset = asset(id) else { return nil }
-        return await request(asset, side: side, mode: .highQualityFormat, network: true)
+        return await request(asset, side: side, mode: .highQualityFormat, network: true, canStop: true)
     }
 
-    private static func request(_ asset: PHAsset, side: CGFloat, mode: PHImageRequestOptionsDeliveryMode, network: Bool) async -> UIImage? {
+    private static func request(_ asset: PHAsset, side: CGFloat, mode: PHImageRequestOptionsDeliveryMode, network: Bool, canStop: Bool = false) async -> UIImage? {
         let options = PHImageRequestOptions()
         options.deliveryMode = mode
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = network
-        // These two modes answer exactly once.
-        return await withCheckedContinuation { done in
-            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, info in
+        // These two modes answer once, unless the request is stopped first.
+        let ticket = Ticket()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { done in
+            guard ticket.begin(done) else { return }
+            let number = PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFill, options: options) { image, info in
                 #if DEBUG
                 if image == nil { Analyzer.log.notice("FAILED thumbnail \(Int(side), privacy: .public): \(String(describing: info), privacy: .public)") }
                 #endif
-                done.resume(returning: image.map(upright))
+                ticket.finish(image.map(upright))
             }
+            ticket.number(number)
+            }
+        } onCancel: { if canStop { ticket.stop() } }
+    }
+
+    /// Makes sure a request is answered exactly once, and that one for a photo that scrolled away stops downloading.
+    private final class Ticket: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: CheckedContinuation<UIImage?, Never>?
+        private var request: PHImageRequestID?
+        private var isStopped = false
+
+        func begin(_ done: CheckedContinuation<UIImage?, Never>) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if isStopped { done.resume(returning: nil); return false }
+            waiting = done
+            return true
+        }
+        func number(_ id: PHImageRequestID) {
+            lock.lock(); request = id; let late = isStopped; lock.unlock()
+            if late { PHImageManager.default().cancelImageRequest(id) }
+        }
+        func finish(_ image: UIImage?) {
+            lock.lock(); let done = waiting; waiting = nil; lock.unlock()
+            done?.resume(returning: image)
+        }
+        func stop() {
+            lock.lock(); isStopped = true; let id = request; lock.unlock()
+            if let id { PHImageManager.default().cancelImageRequest(id) }
+            finish(nil)
         }
     }
 

@@ -138,7 +138,7 @@ struct Filmstrip: View {
                 HStack(spacing: 4) {
                     ForEach(Array(set.photos.enumerated()), id: \.element) { i, id in
                         Button { state.selected = id } label: {
-                            Photo(id: id, format: set.format == .original ? .portrait : set.format, side: 200, styling: model.styling(for: id, in: set), framing: set.frames?[id])
+                            Photo(id: id, format: set.format == .original ? .portrait : set.format, side: 200, styling: model.styling(for: id, in: set), framing: model.framing(for: id, in: set))
                                 .frame(width: 44, height: 55).clipped()
                                 .opacity(id == current ? 1 : 0.55)
                                 .overlay(alignment: .bottom) { if id == current { Rectangle().fill(Kit.signal).frame(height: 3) } }

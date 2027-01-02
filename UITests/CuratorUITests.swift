@@ -6,8 +6,8 @@ final class CuratorUITests: XCTestCase {
 
     override func setUp() { continueAfterFailure = false }
 
-    private func start(_ plan: String) {
-        app.launchArguments = ["-plan", plan]
+    private func start(_ plan: String, used: Int = 0) {
+        app.launchArguments = ["-plan", plan, "-used", "\(used)"]
         app.launch()
         XCTAssertTrue(app.buttons["makeSet"].waitForExistence(timeout: 60))
         let ready = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: app.buttons["makeSet"])
@@ -165,19 +165,39 @@ final class CuratorUITests: XCTestCase {
         field.tap()
         field.typeText("waterfall\n")
         app.buttons["findSet"].tap()
-        need(app.buttons["export"], "a set of waterfalls", timeout: 60)
+        // Two or three waterfalls are too few to be sure, and then the closest photos are offered.
+        let closest = app.buttons["closest"]
+        for _ in 0..<60 where !app.buttons["export"].exists { if closest.exists { shot("15-closest", after: 0); closest.tap() }; Thread.sleep(forTimeInterval: 1) }
+        need(app.buttons["export"], "a set of waterfalls", timeout: 5)
         shot("15-waterfalls", after: 3)
     }
 
-    /// The free plan stops at 3 sets a week and opens the Pro page.
-    func testTheFreePlanStopsAtThree() {
-        start("free")
-        for kind in ["Color", "Edit", "Best match"] {
-            makeSet(kind)
-            back()
+    /// Making sets is free. The fourth one saved in a week opens the Pro page, and saving the same one again doesn't count.
+    func testTheFreePlanCountsSaves() {
+        start("free", used: 2)
+        func save() { app.buttons["export"].firstMatch.tap(); app.buttons["Save to Photos"].firstMatch.tap() }
+        makeSet("Color")
+        for _ in 0..<2 {
+            save()
+            XCTAssertTrue(app.alerts["Saved to your Curator album"].waitForExistence(timeout: 120))
+            app.alerts.buttons["Not yet"].tap()
         }
-        app.buttons["makeSet"].tap()
+        back()
+        makeSet("Edit")
+        save()
         XCTAssertTrue(app.staticTexts["Curator Pro"].waitForExistence(timeout: 10))
         shot("pro")
+    }
+
+    /// Sets are waiting without anyone asking, and opening one keeps it.
+    func testSetsAreReady() {
+        start("pro")
+        let one = app.buttons["ready"].firstMatch
+        need(one, "a set that's ready", timeout: 60)
+        shot("16-ready", after: 4)
+        one.tap()
+        XCTAssertTrue(app.buttons["export"].waitForExistence(timeout: 15))
+        back()
+        XCTAssertTrue(app.buttons["setCard"].waitForExistence(timeout: 10), "It wasn't kept")
     }
 }

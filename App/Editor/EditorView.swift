@@ -10,7 +10,9 @@ struct EditorView: View {
     @State private var state = EditorState()
     @State private var room = Room()
     @State private var board = CGRect.zero
-    @State private var around: PhotoID?
+    @State private var around: Around?
+    @State private var isDeleting = false
+    @State private var gone: [String] = []
     @State private var sharing: Shared?
     @State private var exported: Int?
     @State private var isRenaming = false
@@ -19,7 +21,7 @@ struct EditorView: View {
     /// What to do with the files after the question about Pro.
     @State private var asking: Way?
 
-    struct PhotoID: Identifiable { let id: String }
+    struct Around: Identifiable { let id = UUID(); let ids: [String]; var lens = Lens.blend }
     struct Shared: Identifiable { let id = UUID(); let files: [URL] }
     enum Way: String { case save, share }
 
@@ -69,10 +71,17 @@ struct EditorView: View {
         .toolbar { bar(set) }
         .task(id: Set(set.photos)) { await state.findSpares(set, model) }
         .onChange(of: room) { state.drag = nil }
+        .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
         .onChange(of: state.tool) { state.isComparing = false; if state.tool != .sound { state.songs.stop() } }
         .onDisappear { state.songs.stop() }
-        .sheet(item: $around) { MakeSetView(seed: $0.id) }
+        .sheet(item: $around) { MakeSetView(seeds: $0.ids, lens: $0.lens) }
         .sheet(item: $sharing) { ShareSheet(files: $0.files) }
+        .confirmationDialog("Delete this set?", isPresented: $isDeleting, titleVisibility: .visible) { Button("Delete set", role: .destructive) { model.delete(id) } } message: { Text("Your photos stay in your library.") }
+        .alert("^[\(gone.count) photo](inflect: true) can't be found", isPresented: Binding(get: { !gone.isEmpty }, set: { if !$0 { gone = [] } })) {
+            let missing = gone
+            Button("Take out of the set") { withAnimation(.snappy) { edit { $0.photos.removeAll(where: missing.contains) } } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Deleted from your library, or no longer shared with Curator.") }
         .alert("Rename set", isPresented: $isRenaming) {
             TextField("Name", text: $newTitle)
             Button("Save") { if !newTitle.trimmingCharacters(in: .whitespaces).isEmpty { edit { $0.title = newTitle } } }
@@ -120,14 +129,14 @@ struct EditorView: View {
                     small("Make first") { withAnimation(.snappy) { edit { $0.photos = Board.moved($0.photos, selected, to: 0) } } }.disabled(i == 0)
                     if set.photos.count > SetBuilder.smallest { small("Take out", Kit.alert) { takeOut(selected) } }
                     Menu {
-                        Button("Make a set around it", systemImage: "square.stack") { if model.setsLeft == 0 { model.paywall = .sets } else { around = PhotoID(id: selected) } }
+                        Button("Make a set around it", systemImage: "square.stack") { around = Around(ids: [selected]) }
                         if set.photos.count > SetBuilder.smallest { Button("Never suggest it", systemImage: "hand.raised", role: .destructive) { model.neverSuggest(selected); takeOut(selected) } }
                     } label: { Image(systemName: "ellipsis").frame(width: 36, height: 44).contentShape(.rect) }
                     .accessibilityLabel("More for this photo")
                 } else {
                     Text("\(set.photos.count) photos").readout()
                     Spacer()
-                    Readouts(match: set.match)
+                    Text(Words.reason(set.match, lens: set.lens)).marking().lineLimit(1).minimumScaleFactor(0.7)
                 }
             default:
                 let i = current(set).flatMap { set.photos.firstIndex(of: $0) } ?? 0
@@ -232,10 +241,14 @@ struct EditorView: View {
             Button("Undo", systemImage: "arrow.uturn.backward") { if let old = state.undo(set) { withAnimation(.snappy) { model.restore(old) } } }.disabled(state.undos.isEmpty).accessibilityIdentifier("undo")
             Button("Redo", systemImage: "arrow.uturn.forward") { if let new = state.redo(set) { withAnimation(.snappy) { model.restore(new) } } }.disabled(state.redos.isEmpty)
             Menu("More", systemImage: "ellipsis") {
-                Button("Best order", systemImage: "arrow.left.and.right") { withAnimation(.snappy) { edit { $0.photos = Sequencer.order(model.photos($0)).map(\.id) } } }
+                Button("Best order", systemImage: "arrow.left.and.right") { withAnimation(.snappy) { edit { model.reorder(&$0, by: Sequencer.order) } } }
+                Button("Order by date", systemImage: "calendar") { withAnimation(.snappy) { edit { model.reorder(&$0) { $0.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) } } } } }
+                Button("Make another like this", systemImage: "square.stack") { around = Around(ids: set.lens == .story ? [] : Array(set.photos.prefix(3)), lens: set.lens) }
+                let isPlanned = model.saved.plan.contains(id)
+                if set.posted == nil { Button(isPlanned ? "Take out of feed plan" : "Add to feed plan", systemImage: "square.grid.3x3") { model.plan(id, !isPlanned) } }
                 Button("Rename", systemImage: "pencil") { newTitle = set.title; isRenaming = true }
                 Button(set.posted == nil ? "Mark as posted" : "Mark as not posted", systemImage: "checkmark") { model.change(id) { $0.posted = $0.posted == nil ? Date() : nil } }
-                Button("Delete set", systemImage: "trash", role: .destructive) { model.delete(id) }
+                Button("Delete set", systemImage: "trash", role: .destructive) { isDeleting = true }
             }
         }
     }
@@ -243,21 +256,23 @@ struct EditorView: View {
     // MARK: Export
 
     private func start(_ set: PhotoSet, _ way: Way) {
-        if set.style.match > 0, !pro.isPro { asking = way } else { run(set, way) }
+        gone = model.gone(from: set)
+        guard gone.isEmpty else { return }
+        if !model.canExport(set) { model.paywall = .sets } else if set.style.match > 0, !pro.isPro { asking = way } else { run(set, way) }
     }
 
     private func run(_ set: PhotoSet, _ way: Way) {
-        guard exported == nil else { return }
+        guard exported == nil, !set.photos.isEmpty else { return }
         exported = 0
         Task {
             let files = await model.export(set) { exported = $0 }
-            exported = nil
+            defer { exported = nil } // only once Photos has them, or a second tap would save them twice
             guard files.count == set.photos.count else {
                 model.problem = "\(set.photos.count - files.count) of \(set.photos.count) photos couldn't be opened. They may still be in iCloud. Check your connection and try again."
                 return
             }
-            if way == .share { sharing = Shared(files: files); return }
-            do { try await Library.save(files); isSaved = true } catch { model.problem = "The photos couldn't be saved. \(error.localizedDescription)" }
+            if way == .share { sharing = Shared(files: files); model.exported(id); return }
+            do { try await Library.save(files); model.exported(id); isSaved = true } catch { model.problem = "The photos couldn't be saved. \(error.localizedDescription)" }
         }
     }
 }

@@ -6,6 +6,7 @@ struct SetsView: View {
     @Environment(AppModel.self) private var model
     @State private var isChoosing = false
     @State private var room = Room()
+    @Environment(\.accessibilityReduceMotion) private var still
 
     /// Two columns with the fold between them, or one.
     private var columns: [GridItem] {
@@ -19,7 +20,9 @@ struct SetsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if model.scanner.isScanning { ReadingLine() }
-                    if model.saved.sets.isEmpty { empty }
+                    if !model.saved.ready.isEmpty { ready }
+                    if model.saved.sets.isEmpty, model.saved.ready.isEmpty { empty }
+                    if !model.saved.sets.isEmpty, !model.saved.ready.isEmpty { Text("Yours").font(.wallSmall).padding(.horizontal, 20).accessibilityAddTraits(.isHeader) }
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 36) {
                         ForEach(model.saved.sets) { set in
                             NavigationLink(value: set.id) { SetCard(set: set) }.buttonStyle(.plain)
@@ -31,23 +34,52 @@ struct SetsView: View {
             .measures($room)
             .background(Color.paper)
             .navigationTitle("Sets")
-            .navigationDestination(for: UUID.self) { EditorView(id: $0) }
+            .navigationDestination(for: UUID.self) { EditorView(id: $0).id($0) }
             .safeAreaInset(edge: .bottom) { bar }
         }
         .sheet(isPresented: $isChoosing) { MakeSetView() }
     }
 
+    /// Sets nobody asked for, so there's something to look at from the first minute.
+    private var ready: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Ready for you").font(.wallSmall).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if model.isGettingReady { ProgressView() } else { Button("Others") { model.newReady() }.font(.subheadline).frame(minHeight: 44) }
+            }
+            .padding(.horizontal, 20)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(model.saved.ready) { set in
+                        Button { model.keep(set) } label: { SetCard(set: set, inset: 0, id: "ready") }
+                            .buttonStyle(.plain)
+                            .frame(width: min(300, max(0, (room.isWide ? room.middle : room.width) - 56)))
+                            .contextMenu { Button("Not this one", systemImage: "xmark") { withAnimation { model.turnDown(set) } } }
+                            .accessibilityAction(named: "Not this one") { model.turnDown(set) }
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.horizontal, 20)
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+        }
+    }
+
     private var empty: some View {
         // In a wide page this stays on one side of the fold.
-        VStack(alignment: .leading, spacing: 14) {
-            SortingTiles(isSorted: model.isReady).frame(height: room.isShort ? 120 : 220).animation(.spring(duration: 1.3), value: model.isReady)
-            if model.scanner.total == 0, !model.scanner.isScanning {
-                Text("No photos yet").font(.wall)
-                Text("Curator can't see any photos. If you gave it only a few, add more in Settings.").foregroundStyle(.secondary)
+        let scanner = model.scanner, isFew = scanner.hasListed && !scanner.isScanning && scanner.total < SetBuilder.smallest
+        return VStack(alignment: .leading, spacing: 14) {
+            SortingTiles(isSorted: model.isReady).frame(height: room.isShort ? 120 : 220).animation(still ? nil : .spring(duration: 1.3), value: model.isReady)
+            if isFew {
+                Text(scanner.total == 0 ? "No photos yet" : "A few more photos").font(.wall)
+                Text("Curator needs at least \(SetBuilder.smallest) photos it's allowed to see.").foregroundStyle(Color.quiet)
+                if model.access == .limited { Button("Add more photos") { Library.askForMore() }.buttonStyle(BigButton()) }
             } else {
                 Text("Make your first set").font(.wall)
-                Text(model.isReady ? "Pick what the photos should share, and Curator finds the rest."
-                     : "Curator is looking at your newest photos first. You can start in a moment.").foregroundStyle(.secondary)
+                Text(model.isReady ? "Say what you're after, or start from a photo. A few sets are on their way by themselves, too."
+                     : "Curator is looking at your newest photos first. You can start in a moment.").foregroundStyle(Color.quiet)
             }
         }
         .padding(.horizontal, 20)
@@ -56,7 +88,7 @@ struct SetsView: View {
 
     private var bar: some View {
         SplitBar(room: room) { countLine } button: {
-            Button("Make a set") { if model.setsLeft == 0 { model.paywall = .sets } else { isChoosing = true } }
+            Button("Make a set") { isChoosing = true }
                 .buttonStyle(BigButton())
                 .disabled(!model.isReady)
                 .accessibilityIdentifier("makeSet")
@@ -66,10 +98,10 @@ struct SetsView: View {
     @ViewBuilder
     private var countLine: some View {
         if let left = model.setsLeft {
-            Text(left == 0 ? "New sets on \(WeeklySets().renews().formatted(.dateTime.weekday(.wide)))" : "\(left) of \(WeeklySets.free) free sets left this week")
-                .font(.footnote).foregroundStyle(.secondary)
+            Text(left == 0 ? "Making sets is free. You can save more on \(WeeklySets().renews().formatted(.dateTime.weekday(.wide)))." : "Making sets is free. \(left) left to save this week.")
+                .font(.footnote).foregroundStyle(Color.quiet)
         } else if room.isWide {
-            Text("\(model.saved.sets.count) sets").font(.footnote).foregroundStyle(.secondary)
+            Text("^[\(model.saved.sets.count) set](inflect: true)").font(.footnote).foregroundStyle(Color.quiet)
         }
     }
 }
@@ -83,7 +115,7 @@ private struct ReadingLine: View {
         VStack(alignment: .leading, spacing: 6) {
             ProgressView(value: Double(isFirst ? scanner.looked : scanner.judged), total: Double(max(scanner.total, 1)))
             Text(isFirst ? "Reading colors: \(scanner.looked.formatted()) of \(scanner.total.formatted())" : "Looking closer: \(scanner.judged.formatted()) of \(scanner.total.formatted()). You can already make sets.")
-                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                .font(.footnote).foregroundStyle(Color.quiet).monospacedDigit()
             if scanner.canFinishInBackground { Button("Finish while I do something else") { scanner.finishInBackground() }.font(.footnote.weight(.medium)).buttonStyle(.bordered) }
             if scanner.isFinishing { Text("You can leave Curator now. It keeps going.").font(.footnote) }
         }
@@ -94,6 +126,10 @@ private struct ReadingLine: View {
 struct SetCard: View {
     @Environment(AppModel.self) private var model
     let set: PhotoSet
+    var inset: CGFloat = 20
+    var id = "setCard"
+
+    private var detail: String { ["\(set.photos.count) photos", set.lens.title, set.posted != nil ? "Posted" : model.saved.plan.contains(set.id) ? "Planned" : nil].compactMap { $0 }.joined(separator: " · ") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -101,20 +137,15 @@ struct SetCard: View {
             PaletteBar(palette: Palette.combined(model.photos(set).map(\.palette)))
             VStack(alignment: .leading, spacing: 4) {
                 Text(set.title).font(.wallSmall)
-                HStack(spacing: 6) {
-                    Text("\(set.photos.count) photos")
-                    Text("·")
-                    Text(set.lens.title)
-                    if set.posted != nil { Text("·"); Label("Posted", systemImage: "checkmark").labelStyle(.titleAndIcon) }
-                }
-                .font(.subheadline).foregroundStyle(.secondary)
+                Text(detail).font(.subheadline).foregroundStyle(Color.quiet)
             }
-            .padding(.horizontal, 20).padding(.top, 12)
+            .padding(.horizontal, inset).padding(.top, 12)
         }
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(set.title), \(detail.replacingOccurrences(of: " ·", with: ","))")
         .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("setCard")
+        .accessibilityIdentifier(id)
     }
 
     /// The lead photo, and up to four more beside it.
@@ -145,122 +176,169 @@ struct MakeSetView: View {
     @Environment(AppModel.self) private var model
     @Environment(ProStore.self) private var pro
     @Environment(\.dismiss) private var dismiss
-    @State private var lens = Lens.blend
-    @State private var count = 8
+    @State private var lens: Lens
+    @State private var count: Int
     @State private var format = Format.portrait
-    @State private var picked: PhotosPickerItem?
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var seeds: [String]
     @State private var fitFeed = false
     @State private var text = ""
-    var seed: String?
+    @State private var paywall: ProReason?
+    @State private var search: Task<Void, Never>?
+    @State private var hasHidden = false
     /// The name and photos of an album, trip or person to choose from.
-    var from: String?
-    var source: [String]?
-
+    private let from: String?
+    private let source: [String]?
     @FocusState private var isTyping: Bool
 
-    private var start: String? { picked?.itemIdentifier ?? seed }
+    init(seeds: [String] = [], lens: Lens = .blend, from: String? = nil, source: [String]? = nil) {
+        _seeds = State(initialValue: seeds)
+        _lens = State(initialValue: lens)
+        _count = State(initialValue: lens == .story ? 10 : 8)
+        self.from = from
+        self.source = source
+    }
+
+    private var isTyped: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
                 if let from, let source { Section { LabeledContent("From", value: "\(from), \(source.count.formatted()) photos") } }
-                Section {
-                    TextField("Describe it (optional)", text: $text, axis: .vertical)
-                        .lineLimit(1...3)
-                        .submitLabel(.done)
-                        .onChange(of: text) { _, new in if new.contains("\n") { text = new.replacingOccurrences(of: "\n", with: ""); isTyping = false } }
-                        .focused($isTyping)
-                        .accessibilityIdentifier("wish")
-                    if !model.scanner.commonPlaces.isEmpty {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(model.scanner.commonPlaces, id: \.self) { place in
-                                    Button(place) { text = text.trimmingCharacters(in: .whitespaces).isEmpty ? place : text + " " + place }
-                                        .font(.footnote.weight(.medium)).buttonStyle(.bordered).buttonBorderShape(.capsule)
-                                        .accessibilityHint("Adds this place")
-                                }
-                            }
-                        }
-                        .scrollIndicators(.hidden)
-                    }
-                } footer: {
-                    let understood = Wish(text, here: model.scanner.here).summary
-                    if text.trimmingCharacters(in: .whitespaces).isEmpty { Text("Like “moody beach at sunset”, “rainy France” or “dog in the snow”.") }
-                    else if understood.isEmpty { Text("Name a subject, color, light or time of year.") }
-                    else { Text("Looking for: \(understood.joined(separator: ", "))") }
-                }
-                Section("What they share") {
-                    ForEach(Lens.allCases) { one in
-                        Button { lens = one } label: {
-                            HStack(spacing: 14) {
-                                Image(systemName: one.symbol).frame(width: 28)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(one.title).font(.body.weight(.medium))
-                                    Text(one.detail).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if lens == one { Image(systemName: "checkmark").fontWeight(.semibold) }
-                            }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(lens == one ? .isSelected : [])
-                    }
-                }
-                Section {
-                    PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
-                        HStack {
-                            Text(start == nil ? "Start from a photo" : "Starting from")
-                            Spacer()
-                            if let start { Photo(id: start, side: 160).frame(width: 48, height: 48).clipShape(.rect(cornerRadius: 6)) } else { Text("Optional").foregroundStyle(.secondary) }
-                        }
-                    }
-                    .foregroundStyle(Color.ink)
-                    if start != nil, seed == nil { Button("Use any photo") { picked = nil } }
-                }
+                words
+                Section { kinds } header: { Text("What they share") } footer: { Text(lens.detail + ".") }
+                start
                 Section {
                     Stepper(value: $count, in: 3...20) { LabeledContent("Photos", value: "Up to \(count)") }
                     Picker("Shape", selection: $format) { ForEach(Format.allCases) { Text($0.title).tag($0) } }
-                    Toggle(isOn: Binding(get: { fitFeed }, set: { on in
-                        if on, !pro.isPro { dismiss(); model.showPro(.feed) } else { fitFeed = on }
-                    })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(pro.isPro ? "Fit my feed" : "Fit my feed (Pro)")
-                            Text(model.feed.isEmpty ? "Add your posts in the Feed tab first" : "Lean toward the look of your recent posts").font(.subheadline).foregroundStyle(.secondary)
+                    if !model.feed.isEmpty || !pro.isPro {
+                        Toggle(isOn: Binding(get: { fitFeed }, set: { on in if on, !pro.isPro { paywall = .feed } else { fitFeed = on } })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pro.isPro ? "Fit my feed" : "Fit my feed (Pro)")
+                                Text(model.feed.isEmpty ? "Add your posts in the Feed tab first" : "Lean toward the look of your recent posts").font(.subheadline).foregroundStyle(Color.quiet)
+                            }
                         }
+                        .disabled(pro.isPro && model.feed.isEmpty)
                     }
-                    .disabled(pro.isPro && model.feed.isEmpty)
-                } footer: { Text("A set is smaller when fewer photos truly match.") }
+                } footer: { Text(lens == .story ? "Keeps the order things happened in." : "A set is smaller when fewer photos truly match.") }
             }
             .scrollContentBackground(.hidden)
             .background(Color.paper)
             .navigationTitle("New set")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear { model.notFound = nil }
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                if let problem = model.notFound { Text(problem).font(.subheadline).multilineTextAlignment(.center) }
-                Button {
-                    isTyping = false
-                    Task {
-                        let set = await model.makeSet(lens: lens, count: count, format: format, seed: start, source: source, wish: text, fitFeed: fitFeed)
-                        guard let set else { return }
-                        dismiss()
-                        model.tab = .sets
-                        model.path = [set.id]
+            .onAppear { model.notFound = nil; model.hasCloser = false }
+            .onDisappear { search?.cancel() }
+            .onChange(of: model.notFound) { _, new in if let new { AccessibilityNotification.Announcement(new).post() } }
+            .onChange(of: text) { model.notFound = nil; model.hasCloser = false }
+            .safeAreaInset(edge: .bottom) { bar }
+            .sheet(item: $paywall) { ProView(reason: $0) }
+            .sensoryFeedback(.selection, trigger: lens)
+        }
+    }
+
+    private var words: some View {
+        Section {
+            TextField("Describe it (optional)", text: $text, axis: .vertical)
+                .lineLimit(1...3)
+                .submitLabel(.done)
+                .onChange(of: text) { _, new in if new.contains("\n") { text = new.replacingOccurrences(of: "\n", with: ""); isTyping = false } }
+                .focused($isTyping)
+                .accessibilityIdentifier("wish")
+            if !model.scanner.commonPlaces.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(model.scanner.commonPlaces, id: \.self) { place in
+                            Button { text = isTyped ? text + " " + place : place } label: { Text(place).frame(minHeight: 30) }
+                                .font(.footnote.weight(.medium)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                .accessibilityHint("Adds this place")
+                        }
                     }
-                } label: {
-                    if let preparing = model.preparing, preparing.done < preparing.of { Text("Looking at \(preparing.done) of \(preparing.of)").monospacedDigit() }
-                    else if model.isMaking { ProgressView().tint(Color.paper) } else { Text("Find a set") }
                 }
-                .buttonStyle(BigButton())
-                .disabled(model.isMaking)
-                .accessibilityIdentifier("findSet")
-                }
-                .padding(.horizontal, 20).padding(.vertical, 10)
-                .background(.bar)
+                .scrollIndicators(.hidden)
             }
+        } footer: {
+            if isTyped {
+                let understood = Wish(text, here: model.scanner.here).summary
+                Text(understood.isEmpty ? "Name a subject, a place, a color, the light or a time." : "Looking for: \(understood.joined(separator: ", "))")
+            } else { Text("Like “rainy France”, “dog in the snow”, “last weekend” or “beach without people”.") }
+        }
+    }
+
+    private var kinds: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
+            ForEach(Lens.allCases) { one in
+                Button { lens = one } label: {
+                    VStack(spacing: 8) {
+                        Image(systemName: one.symbol).font(.title3).frame(height: 24)
+                        Text(one.title).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 76)
+                    .foregroundStyle(lens == one ? Color.paper : Color.ink)
+                    .background(lens == one ? Color.ink : Color.ink.opacity(0.07), in: .rect(cornerRadius: 12))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(one.title)
+                .accessibilityHint(one.detail)
+                .accessibilityAddTraits(lens == one ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var start: some View {
+        Section {
+            PhotosPicker(selection: $picked, maxSelectionCount: 6, selectionBehavior: .ordered, matching: .images, photoLibrary: .shared()) {
+                LabeledContent(seeds.isEmpty ? "Start from photos" : "Change photos", value: seeds.isEmpty ? "Optional" : "")
+            }
+            .foregroundStyle(Color.ink)
+            .onChange(of: picked) { _, new in
+                let ids = new.compactMap(\.itemIdentifier)
+                seeds = ids.filter { Library.asset($0) != nil }
+                hasHidden = seeds.count < ids.count
+            }
+            if !seeds.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(seeds, id: \.self) { Photo(id: $0, side: 160).frame(width: 44, height: 44).clipShape(.rect(cornerRadius: 6)) }
+                    Spacer()
+                    Button("Clear") { seeds = []; picked = [] }.font(.subheadline).buttonStyle(.borderless)
+                }
+            }
+        } footer: {
+            if hasHidden { Text("Curator isn't allowed to see some of those. You can change that in Settings.") }
+            else { Text(seeds.isEmpty ? "Pick up to 6, and Curator finds the rest." : "These stay in, and the rest is chosen to go with them.") }
+        }
+    }
+
+    private var bar: some View {
+        VStack(spacing: 8) {
+            if let problem = model.notFound {
+                Text(problem).font(.subheadline).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                if model.hasCloser { Button("Use the closest photos") { find(anyway: true) }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("closest") }
+            }
+            Button { find() } label: {
+                if let preparing = model.preparing, preparing.done < preparing.of { Text("Looking at \(preparing.done) of \(preparing.of)").monospacedDigit() }
+                else if model.isMaking { ProgressView().tint(Color.paper) } else { Text("Find a set") }
+            }
+            .buttonStyle(BigButton())
+            .allowsHitTesting(!model.isMaking)
+            .accessibilityIdentifier("findSet")
+        }
+        .frame(maxWidth: 600).frame(maxWidth: .infinity)
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func find(anyway: Bool = false) {
+        isTyping = false
+        search = Task {
+            let set = await model.makeSet(lens: lens, count: count, format: format, seeds: seeds, source: source, wish: text, fitFeed: fitFeed, anyway: anyway)
+            guard let set, !Task.isCancelled else { return }
+            search = nil
+            dismiss()
+            model.tab = .sets
+            model.path = [set.id]
         }
     }
 }

@@ -29,6 +29,10 @@ final class Scanner {
     private(set) var lookRate = UserDefaults.standard.double(forKey: "lookRate")
     private(set) var judgeRate = UserDefaults.standard.double(forKey: "judgeRate")
     private(set) var isFinishing = false
+    /// The list of photos has been read at least once.
+    private(set) var hasListed = false
+    /// Photos in sets and the feed. They're measured even if they aren't in the usual list, such as finished copies.
+    @ObservationIgnored var alsoNeeded: () -> Set<String> = { [] }
 
     struct Facts { var isFavorite: Bool; var rating: Int }
 
@@ -54,8 +58,11 @@ final class Scanner {
         scan = Task {
             await load()
             await refresh()
+            hasListed = true
             isScanning = looked < total || judged < total
             await pass(.look)
+            let more = alsoNeeded().filter { traits[$0] == nil }
+            if !more.isEmpty { await prepare(Array(more), seconds: 20) }
             await pass(.judge)
             await flush()
             isScanning = false
@@ -105,22 +112,22 @@ final class Scanner {
 
     /// Reads the list of photos and what Photos knows about them. Quick, because no picture is opened.
     private func refresh() async {
-        let (ids, assets, facts, edited) = await Task.detached { () -> ([String], [String: PHAsset], [String: Facts], [String: Date]) in
-            var ids: [String] = [], assets: [String: PHAsset] = [:], facts: [String: Facts] = [:], edited: [String: Date] = [:]
+        let (ids, assets, facts, edited) = await Task.detached { () -> ([String], [String: PHAsset], [String: Facts], [String: (date: Date, isAdjusted: Bool)]) in
+            var ids: [String] = [], assets: [String: PHAsset] = [:], facts: [String: Facts] = [:], edited: [String: (date: Date, isAdjusted: Bool)] = [:]
             for asset in Library.photos() {
                 ids.append(asset.localIdentifier)
                 assets[asset.localIdentifier] = asset
                 var rating = 0
                 if #available(iOS 27, *) { rating = asset.rating.rawValue }
                 if asset.isFavorite || rating > 0 { facts[asset.localIdentifier] = Facts(isFavorite: asset.isFavorite, rating: rating) }
-                if asset.hasAdjustments { edited[asset.localIdentifier] = asset.modificationDate }
+                if let date = asset.modificationDate { edited[asset.localIdentifier] = (date, asset.hasAdjustments) }
             }
             return (ids, assets, facts, edited)
         }.value
         self.facts = facts
         self.assets = assets
         order = ids
-        let here = Set(ids)
+        let here = Set(ids).union(alsoNeeded())
         if traits.keys.contains(where: { !here.contains($0) }) { traits = traits.filter { here.contains($0.key) } }
         let known = spots, list = ids.compactMap { assets[$0] }
         (self.spots, self.here, self.commonPlaces) = await Task.detached { () -> ([String: Spot], Set<Spot>, [String]) in
@@ -137,10 +144,10 @@ final class Scanner {
             let here = Dictionary(found.values.map { ([Int($0.latitude * 10), Int($0.longitude * 10)], $0) }, uniquingKeysWith: { first, _ in first }).values
             return (found, Set(here), atlas.common(Array(found.values)))
         }.value
-        // Photos edited since they were measured need a new look.
-        stale = Set(edited.compactMap { id, date in
-            guard let old = traits[id]?.modified else { return nil }
-            return date > old.addingTimeInterval(1) ? id : nil
+        // Photos changed since they were measured need a new look. Going back to the original counts too.
+        stale = Set(edited.compactMap { id, change in
+            guard let old = traits[id] else { return nil }
+            return old.modified.map { change.date > $0.addingTimeInterval(1) } ?? change.isAdjusted ? id : nil
         })
         count()
     }
@@ -149,7 +156,7 @@ final class Scanner {
 
     private func count() {
         looked = order.count(where: { traits[$0] != nil || unreadable.contains($0) })
-        judged = order.count(where: { traits[$0]?.isCurrent ?? unreadable.contains($0) })
+        judged = order.count(where: { traits[$0]?.isCurrent == true || unreadable.contains($0) })
     }
 
     private enum Pass: Sendable { case look, judge }
@@ -177,7 +184,7 @@ final class Scanner {
         let all = ScanOrder.order(order, favorites: Set(facts.keys))
         var at = 0
         var twins = 0
-        let began = Date()
+        let began = Date(), pause = total > 8000 ? 1.5 : 0.4 // counting a big library takes a while
         var done = 0, shown = Date()
         var batch: [(String, PhotoTraits?)] = []
 
@@ -196,6 +203,8 @@ final class Scanner {
         func show() {
             for (id, t) in batch {
                 if let t { traits[id] = t; unsaved[id] = t; stale.remove(id) } else { unreadable.insert(id) }
+                // A model failed, or the picture is only in iCloud. Tried again the next time the app starts.
+                if pass == .judge, t?.isCurrent != true { unreadable.insert(id) }
             }
             batch = []
             shown = Date()
@@ -229,7 +238,7 @@ final class Scanner {
                 busy.remove(one.0)
                 batch.append(one)
                 done += 1
-                if Date().timeIntervalSince(shown) > 0.4 || group.isEmpty { show() }
+                if Date().timeIntervalSince(shown) > pause || group.isEmpty { show() }
                 if Task.isCancelled { continue } // let the ones in progress finish
                 // A hot phone gets a rest.
                 if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { try? await Task.sleep(for: .seconds(1)) }
@@ -249,13 +258,18 @@ final class Scanner {
 
     /// Adds what's new to the file.
     func flush() async {
-        await saving?.value
-        guard !unsaved.isEmpty else { return }
-        let new = Array(unsaved.values), log = log
+        guard !unsaved.isEmpty else { await saving?.value; return }
+        let new = unsaved, log = log, before = saving
         unsaved = [:]
         savedAt = Date()
-        saving = Task.detached(priority: .utility) { try? log.add(new) }
-        await saving?.value
+        // One after the other, because two writes at once would land on top of each other.
+        let now = Task {
+            await before?.value
+            let isSaved = await Task.detached(priority: .utility) { (try? log.add(Array(new.values))) != nil }.value
+            if !isSaved { unsaved.merge(new) { newer, _ in newer } } // the disk may be full
+        }
+        saving = now
+        await now.value
     }
 
     // MARK: On demand
@@ -282,7 +296,7 @@ final class Scanner {
         var waiting = ids.makeIterator()
         var done = 0
         func job() -> Job? {
-            guard Date() < end, let id = waiting.next() else { return nil }
+            guard Date() < end, !Task.isCancelled, let id = waiting.next() else { return nil }
             return Job(id: id, asset: assets[id], old: traits[id])
         }
         await withTaskGroup(of: (String, PhotoTraits?).self) { group in
@@ -362,6 +376,7 @@ final class Scanner {
                 }
             }
             if Task.isCancelled { await stop() } else { report(task) }
+            if Task.isCancelled, UIApplication.shared.applicationState == .active { start() } // iOS wanted its time back, but the app is open
             isFinishing = false
             planOvernight()
             task.setTaskCompleted(success: !Task.isCancelled)

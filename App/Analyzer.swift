@@ -33,7 +33,7 @@ enum Analyzer {
     // MARK: What it shows, and how good it is
 
     static func judge(_ id: String, _ asset: PHAsset?, _ old: PhotoTraits?) async -> PhotoTraits? {
-        guard var traits = old, let asset = asset ?? Library.asset(id), let image = await Library.thumbnail(asset, side: 360) else { return old.map(unjudged) }
+        guard var traits = old, let asset = asset ?? Library.asset(id), let image = await Library.thumbnail(asset, side: 360) else { return nil }
         return await on(models) {
             let handler = VNImageRequestHandler(cgImage: image)
             let print = VNGenerateImageFeaturePrintRequest(), beauty = VNCalculateImageAestheticsScoresRequest(), classify = VNClassifyImageRequest()
@@ -41,7 +41,8 @@ enum Analyzer {
             run([print, beauty, classify] + (topic.map { [$0] } ?? []), handler)
             let score = beauty.results?.first
             let isDull = score?.isUtility ?? false
-            traits.content = print.results?.first.flatMap(numbers)
+            guard let seen = print.results?.first.flatMap(numbers) else { return nil }
+            traits.content = seen
             var quality = score?.overallScore ?? 0
             // Apple also calls a photo "utility" when it only isn't memorable, such as a plain wall. Photographers post
             // those. So it takes paperwork in the picture to leave one out, and the rest only rank lower.
@@ -60,20 +61,12 @@ enum Analyzer {
             traits.isUtility = false
             #endif
             traits.labels = labels(classify)
-            traits.topic = Topic.numbers(topic)
+            if let new = Topic.numbers(topic) { traits.topic = new }
             traits.quality = quality
             traits.level = max(traits.level ?? 2, 1)
-            traits.reading = PhotoTraits.reading
+            if traits.topic != nil { traits.reading = PhotoTraits.reading }
             return traits
         }
-    }
-
-    /// A photo whose picture is only in iCloud keeps its colors, and isn't tried again.
-    private static func unjudged(_ traits: PhotoTraits) -> PhotoTraits {
-        var t = traits
-        t.level = max(t.level ?? 2, 1)
-        t.reading = PhotoTraits.reading
-        return t
     }
 
     // MARK: Where to crop

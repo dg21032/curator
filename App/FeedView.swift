@@ -8,7 +8,8 @@ struct FeedView: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var room = Room()
 
-    private var planned: [PhotoSet] { model.saved.sets.filter { $0.posted == nil } }
+    private var planned: [PhotoSet] { model.planned }
+    @State private var hasHidden = false
 
     var body: some View {
         NavigationStack {
@@ -36,7 +37,8 @@ struct FeedView: View {
             .navigationTitle("Feed")
         }
         .onChange(of: picked) { _, new in
-            let ids = new.compactMap(\.itemIdentifier)
+            let all = new.compactMap(\.itemIdentifier), ids = all.filter { Library.asset($0) != nil }
+            hasHidden = ids.count < all.count
             guard !ids.isEmpty else { return }
             model.saved.feed = ids
             model.save()
@@ -56,7 +58,7 @@ struct FeedView: View {
         if model.feed.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Text("See it before you post it").font(.wall)
-                Text("Pick your last few posts from your photos. Your sets appear above them, cropped the way a profile shows them.").foregroundStyle(.secondary)
+                Text("Pick your last few posts from your photos. The sets you plan appear above them, cropped the way a profile shows them.").foregroundStyle(Color.quiet)
                 picker("Choose your posts").buttonStyle(BigButton())
             }
             .padding(.horizontal, 20)
@@ -65,16 +67,18 @@ struct FeedView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Your feed's colors").font(.wallSmall)
                 PaletteBar(palette: palette, height: 28)
-                Text(names(palette)).font(.subheadline).foregroundStyle(.secondary)
-                Text("Turn on “Fit my feed” when you make a set to stay close to these.").font(.subheadline).foregroundStyle(.secondary)
+                Text(names(palette)).font(.subheadline).foregroundStyle(Color.quiet)
+                Text("Turn on “Fit my feed” when you make a set to stay close to these.").font(.subheadline).foregroundStyle(Color.quiet)
+                Text(planned.isEmpty ? "Open a set and choose “Add to feed plan” to see it here." : "Hold and drag a planned set to change when it's posted.").font(.subheadline).foregroundStyle(Color.quiet)
                 picker("Change your posts").font(.subheadline)
+                if hasHidden { Text("Curator isn't allowed to see some of those photos.").font(.footnote).foregroundStyle(Color.quiet) }
             }
             .padding(.horizontal, 20)
         }
     }
 
     private func picker(_ title: String) -> some View {
-        PhotosPicker(title, selection: $picked, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .images, photoLibrary: .shared())
+        PhotosPicker(selection: $picked, maxSelectionCount: 12, selectionBehavior: .ordered, matching: .images, photoLibrary: .shared()) { Text(title).frame(minHeight: 44).contentShape(.rect) }
     }
 
     private var grid: some View {
@@ -82,18 +86,28 @@ struct FeedView: View {
             ForEach(planned) { set in
                 if let first = set.photos.first {
                     Button { model.tab = .sets; model.path = [set.id] } label: {
-                        tile(first).overlay(alignment: .bottomLeading) {
+                        tile(first, set).overlay(alignment: .bottomLeading) {
                             Text("Planned").font(.caption2.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3).background(.black.opacity(0.6)).padding(6)
                         }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityElement()
+                    .accessibilityLabel("\(set.title), planned")
+                    .accessibilityAddTraits(.isButton)
+                    .draggable(set.id.uuidString)
+                    .dropDestination(for: String.self) { dropped, _ in
+                        guard let moved = dropped.first.flatMap(UUID.init(uuidString:)) else { return false }
+                        withAnimation(.snappy) { model.movePlanned(moved, to: set.id) }
+                        return true
+                    }
+                    .contextMenu { Button("Take out of the plan", systemImage: "minus.circle") { withAnimation { model.plan(set.id, false) } } }
                 }
             }
             ForEach(Array(model.feed.enumerated()), id: \.offset) { _, id in tile(id) }
         }
     }
 
-    private func tile(_ id: String) -> some View {
-        Color.clear.aspectRatio(0.75, contentMode: .fit).overlay { Photo(id: id, format: .tall, side: 420) }.clipped().contentShape(.rect)
+    private func tile(_ id: String, _ set: PhotoSet? = nil) -> some View {
+        Color.clear.aspectRatio(0.75, contentMode: .fit).overlay { Photo(id: id, format: .tall, side: 420, styling: set.map { model.styling(for: id, in: $0) }) }.clipped().contentShape(.rect)
     }
 }

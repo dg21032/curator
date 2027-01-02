@@ -13,13 +13,20 @@ struct Photo: View {
     @State private var image: UIImage?
     @State private var shown: UIImage?
     @State private var isMissing = false
+    /// A copy, because reading the model while drawing would redraw every photo for each batch of the scan.
+    @State private var traits: PhotoTraits?
+    @Environment(\.accessibilityReduceMotion) private var still
 
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 150 << 20
+        return cache
+    }()
 
     var body: some View {
         Rectangle().fill(placeholder).overlay {
-            if let picture = shown ?? image { Image(uiImage: picture).resizable().scaledToFill() }
-            if isMissing { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) }
+            if let picture = shown ?? image { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) }
+            if isMissing { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(Color.quiet) }
         }
         .clipped()
         .contentShape(.rect)
@@ -30,18 +37,19 @@ struct Photo: View {
         .task(id: styling) { await edit(after: 0.06) }
     }
 
-    private var traits: PhotoTraits? { model.traits[id] }
     /// The photo's own main color until it loads.
     private var placeholder: Color { traits?.palette.first.map { Color($0.color) } ?? .gray.opacity(0.2) }
     private var label: String {
         let what = (traits?.labels.prefix(3) ?? []).map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
-        return what.isEmpty ? "Photo" : "Photo: \(what)"
+        let when = traits?.date?.formatted(.dateTime.month(.wide).day().year()), color = traits.flatMap { Words.leading($0.palette) }.map { Words.name(of: $0).lowercased() }
+        return (["Photo" + (what.isEmpty ? "" : " of \(what)")] + [when, what.isEmpty ? color.map { "mostly \($0)" } : nil].compactMap { $0 }).joined(separator: ", ")
     }
 
     private var key: String { "\(id)|\(format.rawValue)|\(Int(side))" + (framing.map { "|\($0.x),\($0.y),\($0.zoom)" } ?? "") }
 
     private func load() async {
         let key = self.key as NSString
+        traits = model.traits[id]
         if let ready = Self.cache.object(forKey: key) {
             image = ready
         } else {
@@ -51,8 +59,8 @@ struct Photo: View {
             }
             let place = framing ?? Framing(x: Double(traits?.focusX ?? 0.5), y: Double(traits?.focusY ?? 0.5)), format = self.format
             let cropped = await Task.detached { Self.crop(found, to: format, place) }.value
-            Self.cache.setObject(cropped, forKey: key)
-            image = cropped
+            Self.cache.setObject(cropped, forKey: key, cost: Int(cropped.size.width * cropped.scale * cropped.size.height * cropped.scale) * 4)
+            withAnimation(still || image != nil ? nil : .easeOut(duration: 0.18)) { image = cropped }
         }
         isMissing = false
         await edit()

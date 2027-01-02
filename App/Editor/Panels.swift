@@ -154,14 +154,14 @@ struct SoundPanel: View {
 
     private var songs: some View {
         VStack(alignment: .leading, spacing: 12) {
-            heading("Songs", mood.title, box.songs == nil ? nil : "Others") { if pro.isPro { box.roll += 1 } else { model.paywall = .songs } }
+            heading("Songs", mood.title, box.songs == nil ? nil : "Others") { box.roll += 1 }
             Hairline()
             if let songs = box.songs, songs.isEmpty {
                 Text("Songs need an internet connection.").font(Kit.text(15, .subheadline)).foregroundStyle(Kit.steel)
                 Button("Try again") { box.roll += 1 }.buttonStyle(KitButton())
             } else if let songs = box.songs {
-                ForEach(songs.prefix(pro.isPro ? 9 : 3)) { row($0) }
-                Text("Previews from Apple Music. To use a song, add it in the app you post with. Business accounts can often use fewer songs.").font(Kit.text(13, .footnote)).foregroundStyle(Kit.steel)
+                ForEach(songs.prefix(9)) { row($0) }
+                Text("Previews courtesy of iTunes. To use a song, add it in the app you post with. Business accounts can often use fewer songs.").font(Kit.text(13, .footnote)).foregroundStyle(Kit.steel)
             } else {
                 ProgressView().tint(Kit.bone).frame(maxWidth: .infinity, minHeight: 120)
             }
@@ -197,7 +197,7 @@ struct SoundPanel: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isOn ? "Stop \(song.trackName)" : "Play a preview of \(song.trackName) by \(song.artistName)")
-            if let link = song.trackViewUrl { Button { openURL(link) } label: { Image(systemName: "arrow.up.right").foregroundStyle(Kit.bone).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Open in Apple Music") }
+            if let link = song.trackViewUrl { Button { openURL(link) } label: { Text("Apple Music").marking(Kit.bone).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }.accessibilityLabel("Listen on Apple Music") }
         }
     }
 
@@ -224,7 +224,7 @@ struct SoundPanel: View {
         guard pro.isPro else { model.paywall = .captions; return }
         isWriting = true
         Task {
-            state.ideas = await Captions.ideas(for: model.photos(set), title: set.title)
+            state.ideas = await Captions.ideas(for: model.photos(set), title: set.title, place: model.place(of: set.photos), wish: set.wish)
             isWriting = false
             if state.ideas.isEmpty { model.problem = "No captions came back. Try again in a moment." }
         }

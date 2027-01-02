@@ -48,4 +48,6 @@ struct RootView: View {
 extension Color {
     static let paper = Color("Paper")
     static let ink = Color("Ink")
+    /// For smaller and less important words, still dark enough to read easily.
+    static let quiet = Color("Ink").opacity(0.7)
 }

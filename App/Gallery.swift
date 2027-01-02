@@ -129,7 +129,7 @@ struct SplitBar<Words: View, Action: View>: View {
             button.padding(.horizontal, 20)
             if !room.isWide { words }
         }
-        .font(.footnote).foregroundStyle(.secondary)
+        .font(.footnote).foregroundStyle(Color.quiet)
         .frame(minWidth: 0, maxWidth: .infinity) // never wider than the page
         .padding(.vertical, 10)
         .background(.bar)
@@ -143,6 +143,8 @@ struct BrowseView: View {
     @State private var trips: [Gallery] = []
     @State private var countries: [Gallery] = []
     @State private var isLoaded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .footnote) private var faceWidth = 84.0
     @State private var room = Room()
     private var people: People { .shared }
 
@@ -159,7 +161,7 @@ struct BrowseView: View {
                     if isLoaded, kinds.isEmpty, trips.isEmpty, albums.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Nothing to browse yet").font(.wall)
-                            Text("Favorites and albums you make in Photos show up here, and so do trips.").foregroundStyle(.secondary)
+                            Text("Favorites and albums you make in Photos show up here, and so do trips.").foregroundStyle(Color.quiet)
                         }
                         .padding(.horizontal, 20)
                         .frame(width: room.isWide ? room.middle : nil, alignment: .leading)
@@ -191,13 +193,13 @@ struct BrowseView: View {
         if !galleries.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Text(title).font(.wallSmall).accessibilityAddTraits(.isHeader)
-                LazyVGrid(columns: room.columns(narrow: 2, perSide: 2, spacing: 12, margin: 20), alignment: .leading, spacing: 20) {
+                LazyVGrid(columns: room.columns(narrow: typeSize.isAccessibilitySize ? 1 : 2, perSide: typeSize.isAccessibilitySize ? 1 : 2, spacing: 12, margin: 20), alignment: .leading, spacing: 20) {
                     ForEach(galleries) { one in
                         NavigationLink(value: one) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Color.clear.aspectRatio(1, contentMode: .fit).overlay { Photo(id: one.cover, side: 500) }.clipped().padding(.bottom, 4).accessibilityHidden(true)
                                 Text(one.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                                Text([one.detail, "\(one.count.formatted()) photos"].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
+                                Text([one.detail, "\(one.count.formatted()) photos"].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.quiet)
                             }
                             .contentShape(.rect)
                         }
@@ -217,17 +219,17 @@ struct BrowseView: View {
             if !people.isOn {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Curator can group your photos by who's in them. Faces are found and kept only on this iPhone. Apple doesn't share the names you gave in Photos, so you can add them here.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Color.quiet)
                     Button("Find people") { people.turnOn() }.buttonStyle(.bordered).fontWeight(.medium)
                 }
                 .frame(width: room.isWide ? max(0, room.middle - Room.gap / 2 - 20) : nil, alignment: .leading)
             } else {
                 if people.isWorking, people.done < people.total {
-                    Text("Looked for faces in \(people.done.formatted()) of \(people.total.formatted()) photos").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                    Text("Looked for faces in \(people.done.formatted()) of \(people.total.formatted()) photos").font(.footnote).foregroundStyle(Color.quiet).monospacedDigit()
                 } else if people.didFail {
-                    Text("This iPhone couldn't group faces.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("This iPhone couldn't group faces.").font(.subheadline).foregroundStyle(Color.quiet)
                 } else if people.people.isEmpty {
-                    Text(people.isWorking || model.scanner.isScanning ? "This starts once your photos have been looked at." : "Nobody is in 3 or more photos yet.").font(.subheadline).foregroundStyle(.secondary)
+                    Text(people.isWorking || model.scanner.isScanning ? "This starts once your photos have been looked at." : "Nobody is in 3 or more photos yet.").font(.subheadline).foregroundStyle(Color.quiet)
                 }
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 14) {
@@ -235,9 +237,9 @@ struct BrowseView: View {
                             NavigationLink(value: Gallery(id: "person" + person.id, title: person.name ?? "No name", count: person.photos.count, cover: person.cover, source: .person(person.id))) {
                                 VStack(spacing: 6) {
                                     Face(person: person).frame(width: 76, height: 76).clipShape(.circle)
-                                    Text(person.name ?? "Add name").font(.footnote).foregroundStyle(person.name == nil ? .secondary : .primary).lineLimit(1)
+                                    Text(person.name ?? "Add name").font(.footnote).foregroundStyle(person.name == nil ? Color.quiet : Color.ink).lineLimit(1)
                                 }
-                                .frame(width: 84)
+                                .frame(width: min(faceWidth, 150))
                             }
                             .buttonStyle(.plain)
                         }
@@ -305,15 +307,15 @@ struct GalleryView: View {
         }
         .safeAreaInset(edge: .bottom) {
             SplitBar(room: room) {
-                Text("\((ids?.count ?? gallery.count).formatted()) photos")
+                Text((ids?.count ?? .max) < SetBuilder.smallest ? "A set needs at least \(SetBuilder.smallest) photos." : "\((ids?.count ?? gallery.count).formatted()) photos")
             } button: {
-                Button("Make a set from this") { if model.setsLeft == 0 { model.paywall = .sets } else { isChoosing = true } }
+                Button("Make a set from this") { isChoosing = true }
                     .buttonStyle(BigButton())
                     .disabled((ids?.count ?? 0) < SetBuilder.smallest)
                     .accessibilityIdentifier("makeFromThis")
             }
         }
-        .sheet(isPresented: $isChoosing) { MakeSetView(from: title, source: ids ?? []) }
+        .sheet(isPresented: $isChoosing) { MakeSetView(lens: gallery.id.hasPrefix("trip") ? .story : .blend, from: title, source: ids ?? []) }
         .alert("Name this person", isPresented: $isNaming) {
             TextField("Name", text: $name)
             Button("Save") { if let person { People.shared.rename(person, to: name) } }

@@ -4,16 +4,15 @@ import StoreKit
 
 /// Why the Pro page opened.
 enum ProReason: String, Identifiable {
-    case sets, matchEdit, feed, captions, songs, look
+    case sets, matchEdit, feed, captions, look
     var id: String { rawValue }
 
     var line: String {
         switch self {
-        case .sets: "You've made your 3 free sets this week."
+        case .sets: "You've saved your 3 free sets this week. Making and editing more is still free."
         case .matchEdit: "Exporting with matched edits is part of Pro."
         case .feed: "Making sets that fit your feed is part of Pro."
         case .captions: "Caption ideas are part of Pro."
-        case .songs: "More songs for each set are part of Pro."
         case .look: "More sets, and more to do with them."
         }
     }
@@ -53,7 +52,7 @@ final class ProStore {
             return
         }
         #endif
-        guard updates == nil else { return }
+        guard updates == nil else { Task { await refresh() }; return } // it may have run out since
         updates = Task {
             for await update in StoreKit.Transaction.updates {
                 if case .verified(let bought) = update { await bought.finish() }

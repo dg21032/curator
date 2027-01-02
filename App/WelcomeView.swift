@@ -41,9 +41,9 @@ struct WelcomeView: View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Find the sets already in your camera roll").font(.wallLarge).fixedSize(horizontal: false, vertical: true)
             Text("Curator groups your photos by color, edit and subject, and puts them in an order worth posting.")
-                .font(.title3).foregroundStyle(.secondary)
+                .font(.title3).foregroundStyle(Color.quiet)
             Label("It all happens on this iPhone. Your photos are never uploaded.", systemImage: "lock")
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(Color.quiet)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -36,6 +36,9 @@ enum Renderer {
     static func export(_ id: String, number: Int, format: Format, framing: Framing, styling: Styling, in folder: URL) async -> URL? {
         guard let full = await Library.full(id) else { return nil }
         return await Task.detached(priority: .userInitiated) {
+            // Wide colors stay wide. Where and with what it was taken stays out of the file.
+            let isWide = full.colorSpace?.isWideGamutRGB ?? false
+            let target = isWide && styling.isPlain ? CGColorSpace(name: CGColorSpace.displayP3) ?? space : space
             var image = crop(style(full, styling), to: format, framing: framing)
             if format != .original {
                 let scale = min(1, 1440 / image.extent.width)
@@ -46,7 +49,7 @@ enum Renderer {
             let file = folder.appendingPathComponent(String(format: "Curator %02d.jpg", number))
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
             do {
-                try context.writeJPEGRepresentation(of: image.cropped(to: box), to: file, colorSpace: space, options: [quality: 0.93])
+                try context.writeJPEGRepresentation(of: image.cropped(to: box).settingProperties([:]), to: file, colorSpace: target, options: [quality: 0.93])
                 return file
             } catch {
                 return nil
