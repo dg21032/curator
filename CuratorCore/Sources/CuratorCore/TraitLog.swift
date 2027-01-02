@@ -85,7 +85,7 @@ public struct TraitLog: Sendable {
             try? files.removeItem(at: new)
             throw error
         }
-        if files.fileExists(atPath: file.path) { _ = try files.replaceItemAt(file, withItemAt: new) } else { try files.moveItem(at: new, to: file) }
+        guard rename(new.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) } // all at once, or not at all
     }
 
     private static func part(_ traits: [PhotoTraits]) throws -> Data {
