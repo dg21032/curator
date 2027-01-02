@@ -39,6 +39,7 @@ public enum Trips {
         let homes = Dictionary(grouping: sorted, by: year).mapValues(home)
         var trips: [Trip] = []
         var run: [(place: Place, far: Double)] = []
+        var atHome = 0
         func close() {
             if run.count >= smallest, let first = run.first, let last = run.last {
                 trips.append(Trip(ids: run.map(\.place.id), start: first.place.date, end: last.place.date, distance: run.map(\.far).max() ?? 0))
@@ -48,7 +49,13 @@ public enum Trips {
         for p in sorted {
             guard let home = homes[year(p)] else { continue }
             let far = p.kilometers(to: home)
-            if far < away { close(); continue }
+            // One photo with the wrong place, like one somebody sent, doesn't end a trip. Two in a row do.
+            if far < away {
+                atHome += 1
+                if atHome > 1 { close() }
+                continue
+            }
+            atHome = 0
             if let last = run.last, p.date.timeIntervalSince(last.place.date) > gap { close() }
             run.append((p, far))
         }
