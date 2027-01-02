@@ -60,6 +60,13 @@ struct StylePanel: View {
     /// All the rulers at once when there's room.
     let showsAll: Bool
 
+    /// Choosing a look keeps whatever is copied from another photo.
+    private func isLike(_ look: Look) -> Bool {
+        var own = set.style
+        own.match = 0
+        return own == look
+    }
+
     private func value(_ one: EditorState.Adjustment) -> Binding<Float> {
         Binding(get: { set.style[keyPath: one.path] }, set: { new in
             var look = state.live ?? set.style
@@ -73,8 +80,8 @@ struct StylePanel: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(Look.starts, id: \.name) { start in
-                        let isOn = set.style == start.look
-                        Button { edit { $0.style = start.look } } label: {
+                        let isOn = isLike(start.look)
+                        Button { edit { set in var look = start.look; look.match = set.style.match; set.style = look } } label: {
                             Text(start.name).marking(isOn ? .black : Kit.bone).padding(.horizontal, 12).frame(minHeight: 44).background(isOn ? Kit.bone : Kit.raised).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -91,7 +98,7 @@ struct StylePanel: View {
                 ruler(state.adjustment)
             }
             if set.style.match > 0, !pro.isPro {
-                Button { model.paywall = .matchEdit } label: { Text("Evening out is a preview here. Saving it is part of Pro.").font(Kit.text(13, .footnote)).underline().foregroundStyle(Kit.steel) }
+                Button { model.paywall = .matchEdit } label: { Text("Copying a look is a preview here. Saving it is part of Pro.").font(Kit.text(13, .footnote)).underline().foregroundStyle(Kit.steel) }
             }
         }
     }

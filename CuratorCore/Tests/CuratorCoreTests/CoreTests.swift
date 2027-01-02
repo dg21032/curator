@@ -77,20 +77,30 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Similarity.score(all.first { $0.id == "mono0" }!, all.first { $0.id == "warm0" }!, lens: .blend), 0)
     }
 
-    func testMatchingTheEditMovesPhotosCloserWithoutRuiningThem() {
-        let warm = pixels(0.9, 0.6, 0.3), cool = pixels(0.4, 0.6, 0.9)
-        let goal = Grade(pixels: warm), own = Grade(pixels: cool)
-        let moved = Grade(pixels: cool.map { GradeShift(from: own, toward: [goal], strength: 1).apply($0) })
-        XCTAssertLessThan(moved.distance(to: goal), own.distance(to: goal) * 0.7)
-        let none = GradeShift(from: own, toward: [goal], strength: 0)
-        XCTAssertLessThan(none.apply(cool[200]).distance(to: cool[200]), 0.0001)
-        let black = GradeShift(from: own, toward: [goal], strength: 1).apply(Lab(l: 0, a: 0, b: 0))
-        XCTAssertLessThan(black.distance(to: Lab(l: 0, a: 0, b: 0)), 0.0001)
+    func testCopyingALookIsPlainToSeeAndRuinsNothing() {
+        let looks = [pixels(0.9, 0.6, 0.3), pixels(0.4, 0.6, 0.9), pixels(0.7, 0.6, 0.5, lift: 0.45), pixels(0.2, 0.15, 0.4), pixels(0.8, 0.8, 0.8)]
+        for (i, x) in looks.enumerated() {
+            for (j, y) in looks.enumerated() where i != j {
+                let own = Grade(pixels: x), goal = Grade(pixels: y), shift = GradeShift(from: own, to: goal, strength: 1)
+                let out = x.map(shift.apply), change = zip(x, out).reduce(Float(0)) { $0 + $1.0.distance(to: $1.1) } / Float(x.count)
+                XCTAssertGreaterThan(change, 0.04, "\(i) to \(j) can't be seen")
+                XCTAssertLessThan(Grade(pixels: out).distance(to: goal), own.distance(to: goal) * 0.8, "\(i) to \(j)")
+                // Brighter stays brighter, and nothing leaves the range.
+                let ramp = (0...200).map { shift.apply(Lab(l: Float($0) / 200, a: 0, b: 0)).l }
+                for (p, q) in zip(ramp, ramp.dropFirst()) { XCTAssertGreaterThanOrEqual(q, p - 0.0001, "\(i) to \(j)") }
+                XCTAssertTrue(ramp.allSatisfy { (0...1).contains($0) })
+                if own.isBlackAndWhite || goal.isBlackAndWhite { XCTAssertTrue(out.allSatisfy { $0.chroma < 0.012 }) }
+            }
+        }
+        let own = Grade(pixels: looks[0])
+        XCTAssertLessThan(GradeShift(from: own, to: Grade(pixels: looks[1]), strength: 0).apply(looks[0][200]).distance(to: looks[0][200]), 0.0001)
+        // Its own look changes nothing.
+        for c in looks[0].dropFirst(20) { XCTAssertLessThan(GradeShift(from: own, to: own, strength: 1).apply(c).distance(to: c), 0.03) }
     }
 
     func testCubeKeepsColorsInPlaceAtZeroStrength() {
         let own = Grade(pixels: pixels(0.5, 0.5, 0.9))
-        let cube = GradeShift(from: own, toward: [Grade(pixels: pixels(0.9, 0.5, 0.2))], strength: 0).cube(size: 4)
+        let cube = Styling(shift: GradeShift(from: own, to: Grade(pixels: pixels(0.9, 0.5, 0.2)), strength: 0), look: Look()).cube(size: 4)
         XCTAssertEqual(cube.count, 4 * 4 * 4 * 4)
         let second: [Float] = [1.0 / 3, 0, 0, 1] // red changes first
         assertClose(Array(cube[4..<8]), second, accuracy: 0.01)

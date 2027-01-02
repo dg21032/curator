@@ -23,9 +23,12 @@ struct PhotoSet: Codable, Identifiable, Hashable {
     var look: Look?
     /// Crops that were moved by hand.
     var frames: [String: Framing]?
+    /// The photo the others take their look from. The first one until somebody chooses.
+    var lead: String?
+    var leader: String? { lead.flatMap { photos.contains($0) ? $0 : nil } ?? photos.first }
 
     var style: Look {
-        get { look ?? Look(match: matchEdit) }
+        get { look ?? Look() } // `matchEdit` from older versions did next to nothing, so it's left out
         set { look = newValue }
     }
 }
@@ -429,8 +432,8 @@ final class AppModel {
 
     func styling(for photo: String, in set: PhotoSet, includingMatch: Bool = true) -> Styling {
         let look = set.style
-        let shift = includingMatch && look.match > 0 ? traits[photo].map { GradeShift(from: $0.grade, toward: photos(set).map(\.grade), strength: look.match) } : nil
-        return Styling(shift: shift, look: look)
+        guard includingMatch, look.match > 0, let leader = set.leader, leader != photo, let own = traits[photo], let goal = traits[leader] else { return Styling(shift: nil, look: look) }
+        return Styling(shift: GradeShift(from: own.grade, to: goal.grade, strength: look.match), look: look)
     }
 
     /// Where a photo is cropped: where it was put, or around its subject.

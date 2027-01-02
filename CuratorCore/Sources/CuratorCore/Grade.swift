@@ -68,50 +68,57 @@ public struct Grade: Codable, Hashable, Sendable {
     }
 }
 
-/// Moves a picture's color toward a shared look, after Reinhard et al., "Color Transfer between Images" (2001), in OKLab.
+/// Gives one photo the look of another: where its blacks, middle and whites sit, how much color it has, and the tint of its
+/// shadows and highlights. In the spirit of Reinhard et al., "Color Transfer between Images" (2001), but with light and tint
+/// handled apart, which keeps skies and skin from turning odd colors.
 public struct GradeShift: Equatable, Sendable {
     public var from: Grade
-    public var to: Lab
-    public var toSpread: Lab
-    /// 0 leaves the picture alone. 1 moves it all the way.
+    public var to: Grade
+    /// 0 leaves the picture alone. 1 goes all the way.
     public var strength: Float
+    /// Brightness in and out, both rising.
+    private let inputs: [Float]
+    private let outputs: [Float]
 
-    public init(from: Grade, toward target: [Grade], strength: Float) {
+    public init(from: Grade, to: Grade, strength: Float) {
         self.from = from
+        self.to = to
         self.strength = min(max(strength, 0), 1)
-        to = Palette.mean(target.map(\.mean)) ?? from.mean
-        toSpread = Palette.mean(target.map(\.spread)) ?? from.spread
+        // Nothing moves further than this, so a night photo stays dark and a snowy one stays bright.
+        func near(_ own: Float, _ goal: Float, _ limit: Float) -> Float { own + min(max(goal - own, -limit), limit) }
+        let black = from.black, white = max(from.white, black + 0.12), middle = min(max(from.middle, black + 0.05), white - 0.05)
+        let newBlack = near(black, to.black, 0.18), newWhite = max(near(white, to.white, 0.18), newBlack + 0.2), range = newWhite - newBlack
+        let newMiddle = min(max(near(middle, to.middle, 0.2), newBlack + 0.18 * range), newWhite - 0.18 * range)
+        inputs = [0, max(black, 0.001), middle, min(white, 0.999), 1]
+        outputs = [newBlack < black ? newBlack : newBlack * 0.8, newBlack, newMiddle, newWhite, newWhite > white ? newWhite : newWhite + (1 - newWhite) * 0.5]
+    }
+
+    private func light(_ l: Float) -> Float {
+        let i = min(max(inputs.lastIndex { $0 <= l } ?? 0, 0), inputs.count - 2)
+        let t = (l - inputs[i]) / max(inputs[i + 1] - inputs[i], 0.0001)
+        return outputs[i] + (outputs[i + 1] - outputs[i]) * min(max(t, 0), 1)
     }
 
     public func apply(_ color: Lab) -> Lab {
-        func ratio(_ target: Float, _ own: Float) -> Float { min(max(target / max(own, 0.004), 0.7), 1.4) }
-        func move(_ v: Float, _ own: Float, _ goal: Float, _ r: Float) -> Float { v + ((v - own) * r + goal - v) * strength }
-        // Brightness moves half as far as color. A night photo should stay one.
-        let goalL = from.mean.l + (to.l - from.mean.l) * 0.5
-        var l = move(color.l, from.mean.l, goalL, ratio(toSpread.l, from.spread.l))
-        // Pure black and white stay put, so nothing looks washed out by accident.
-        let edge = min(max(min(color.l, 1 - color.l) / 0.15, 0), 1)
-        l = color.l + (l - color.l) * edge
-        // Black and white photos stay black and white.
-        guard !from.isBlackAndWhite else { return Lab(l: min(max(l, 0), 1), a: color.a, b: color.b) }
-        let a = move(color.a, from.mean.a, to.a, ratio(toSpread.a, from.spread.a))
-        let b = move(color.b, from.mean.b, to.b, ratio(toSpread.b, from.spread.b))
-        return Lab(l: min(max(l, 0), 1), a: color.a + (a - color.a) * edge, b: color.b + (b - color.b) * edge)
-    }
-
-    /// A lookup table for Core Image's color cube: red changes fastest, four numbers for each color.
-    public func cube(size: Int = 32) -> [Float] {
-        var table = [Float]()
-        table.reserveCapacity(size * size * size * 4)
-        let top = Float(size - 1)
-        for b in 0..<size {
-            for g in 0..<size {
-                for r in 0..<size {
-                    let out = apply(Lab(red: Float(r) / top, green: Float(g) / top, blue: Float(b) / top)).rgb
-                    table.append(out.red); table.append(out.green); table.append(out.blue); table.append(1)
-                }
-            }
-        }
-        return table
+        guard strength > 0 else { return color }
+        let l = light(color.l)
+        func blend(_ v: Float, _ new: Float) -> Float { v + (new - v) * strength }
+        let newL = min(max(blend(color.l, l), 0), 1)
+        // Black and white photos stay that way, and copying one takes the color out.
+        if from.isBlackAndWhite { return Lab(l: newL, a: color.a, b: color.b) }
+        if to.isBlackAndWhite { return Lab(l: newL, a: blend(color.a, 0), b: blend(color.b, 0)) }
+        // From the tint of the shadows to the tint of the highlights.
+        let t = min(max((color.l - from.black) / max(from.white - from.black, 0.05), 0), 1), u = t * t * (3 - 2 * t)
+        func mix(_ x: Float, _ y: Float) -> Float { x + (y - x) * u }
+        let ownA = mix(from.shadowA, from.highlightA), ownB = mix(from.shadowB, from.highlightB)
+        var moveA = (mix(to.shadowA, to.highlightA) - ownA) * 0.85, moveB = (mix(to.shadowB, to.highlightB) - ownB) * 0.85
+        let size = (moveA * moveA + moveB * moveB).squareRoot()
+        if size > 0.075 { moveA *= 0.075 / size; moveB *= 0.075 / size }
+        let ratio = min(max(to.chroma / max(from.chroma, 0.004), 0.55), 1.3)
+        // Nearly black and nearly white parts take little tint, or paper and night skies look dyed.
+        let edge = min(max(min(l, 1 - l) / 0.1, 0), 1)
+        let a = (ownA + (color.a - ownA) * ratio + moveA) * edge + color.a * 0.5 * (1 - edge)
+        let b = (ownB + (color.b - ownB) * ratio + moveB) * edge + color.b * 0.5 * (1 - edge)
+        return Lab(l: newL, a: blend(color.a, a), b: blend(color.b, b))
     }
 }

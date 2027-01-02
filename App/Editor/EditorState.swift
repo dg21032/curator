@@ -94,11 +94,11 @@ final class EditorState {
     enum Adjustment: String, CaseIterable, Identifiable {
         case match, warmth, contrast, fade, color
         var id: String { rawValue }
-        var title: String { self == .match ? "Even out" : rawValue.capitalized }
+        var title: String { self == .match ? "Copy look" : rawValue.capitalized }
         /// What moving it does, in a line.
         var detail: String {
             switch self {
-            case .match: "Brings photos that were edited differently closer to one look."
+            case .match: "Gives every photo the light and color of the marked one. Tap another photo to copy that instead."
             case .warmth: "Left is cooler, right is warmer."
             case .contrast: "Left is softer, right is punchier."
             case .fade: "Lifts the blacks, like a print that saw some sun."

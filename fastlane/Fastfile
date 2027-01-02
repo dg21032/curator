@@ -364,7 +364,7 @@ platform :ios do
                                    { group: link.("subscriptionGroups", group) })["id"]
       me = link.("subscriptions", sub)
       if must.(call.("Get", "v1/subscriptions/#{sub}/subscriptionLocalizations"))["data"].empty?
-        make.("v1/subscriptionLocalizations", "subscriptionLocalizations", { name: name, description: "Unlimited saves, evened-out looks and more", locale: "en-US" }, { subscription: me })
+        make.("v1/subscriptionLocalizations", "subscriptionLocalizations", { name: name, description: "Unlimited saves, copied looks and more", locale: "en-US" }, { subscription: me })
       end
       if call.("Get", "v1/subscriptions/#{sub}/subscriptionAvailability")[0] == 404
         make.("v1/subscriptionAvailabilities", "subscriptionAvailabilities", { availableInNewTerritories: true }, { subscription: me, availableTerritories: everywhere })

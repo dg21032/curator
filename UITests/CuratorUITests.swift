@@ -94,11 +94,17 @@ final class CuratorUITests: XCTestCase {
         app.buttons["tool-style"].tap()
         app.buttons["look-Film"].tap()
         shot("5-style", after: 4)
-        let ruler = app.descendants(matching: .any).matching(identifier: "ruler-Even out").firstMatch
+        app.buttons["look-As shot"].tap()
+        let ruler = app.descendants(matching: .any).matching(identifier: "ruler-Copy look").firstMatch
         need(ruler, "the ruler")
-        ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.7)))
+        ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.7)))
+        ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).press(forDuration: 0.01, thenDragTo: ruler.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.7)))
         XCTAssertEqual(ruler.value as? String, "100", "The ruler didn't move")
-        app.buttons["Show one photo"].tap()
+        tiles.element(boundBy: 0).tap()
+        shot("5-style-copied", after: 3)
+        let one = app.buttons.matching(identifier: "one").firstMatch
+        need(one, "the button for one photo")
+        one.tap()
         shot("5-style-one", after: 3)
         app.buttons["tool-sound"].tap()
         shot("6-songs", after: 5)

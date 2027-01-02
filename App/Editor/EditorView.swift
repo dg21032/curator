@@ -99,7 +99,7 @@ struct EditorView: View {
             Button("Mark as posted") { model.change(id) { $0.posted = Date() } }
             Button("Not yet", role: .cancel) {}
         } message: { Text("The photos are in order and newest in your library. Posted photos won't be suggested again.") }
-        .confirmationDialog("Evening out the looks is part of Pro", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { way in
+        .confirmationDialog("Copying a look is part of Pro", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { way in
             Button("See Pro") { model.paywall = .matchEdit }
             Button("Export without it") { run(set, way) }
             Button("Cancel", role: .cancel) {}
@@ -144,7 +144,7 @@ struct EditorView: View {
                 } else {
                     Text("\(set.photos.count) photos").readout()
                     Spacer()
-                    Text(Words.reason(set.match, lens: set.lens)).marking().lineLimit(1).minimumScaleFactor(0.7)
+                    Text(set.wish.map { "Found for “\($0)”" } ?? Words.reason(set.match, lens: set.lens)).marking().lineLimit(1).minimumScaleFactor(0.7)
                 }
             default:
                 let i = current(set).flatMap { set.photos.firstIndex(of: $0) } ?? 0
@@ -152,7 +152,7 @@ struct EditorView: View {
                 Spacer()
                 if state.tool == .style {
                     small("Compare", state.isComparing ? Kit.signal : Kit.bone) { state.isComparing.toggle() }.accessibilityAddTraits(state.isComparing ? .isSelected : [])
-                    small(state.showsAll ? "One" : "All") { state.showsAll.toggle() }.accessibilityLabel(state.showsAll ? "Show one photo" : "Show all photos")
+                    small(state.showsAll ? "One" : "All") { state.showsAll.toggle() }.accessibilityLabel(state.showsAll ? "Show one photo" : "Show all photos").accessibilityIdentifier("one")
                 }
             }
         }

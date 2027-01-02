@@ -20,6 +20,7 @@ BROWSE
 MAKE IT YOURS
 • Drag photos around one board, and drag in others that fit
 • 4:5, 3:4, 1:1, 9:16 or as shot, cropped around the subject, or move and zoom each crop yourself
+• Copy the look of one photo onto all the others
 • Warmth, contrast, fade and color for the whole set
 • Undo anything
 
@@ -33,7 +34,7 @@ PRIVATE
 Photos are looked at on your iPhone and never uploaded. There's no account and no tracking.
 
 CURATOR PRO
-Making and editing sets is free, and the free plan saves 3 a week. Pro saves as many as you want, and adds evening out photos that were edited differently, sets that fit your feed, and caption ideas on iPhones with Apple Intelligence.
+Making and editing sets is free, and the free plan saves 3 a week. Pro saves as many as you want, and adds saving a set with a copied look, sets that fit your feed, and caption ideas on iPhones with Apple Intelligence.
 
 Pro is a subscription, monthly or yearly. It renews until you cancel, which you can do any time in your Apple account settings.
 

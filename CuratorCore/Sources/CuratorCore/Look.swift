@@ -2,7 +2,7 @@ import Foundation
 
 /// How a whole set is styled. Everything at 0 leaves the photos alone.
 public struct Look: Codable, Hashable, Sendable {
-    /// How far each photo moves toward the look they share, 0 to 1.
+    /// How much of one photo's look the others take on, 0 to 1.
     public var match: Float
     /// The rest go from -1 to 1, apart from fade, which starts at 0.
     public var warmth: Float
@@ -26,16 +26,15 @@ extension Look {
     /// Places to start. Everything in them can still be moved.
     public static let starts: [(name: String, look: Look)] = [
         ("As shot", Look()),
-        ("Even", Look(match: 0.8)),
-        ("Film", Look(match: 0.6, warmth: 0.2, contrast: -0.1, fade: 0.45, color: -0.12)),
-        ("Golden", Look(match: 0.5, warmth: 0.55, contrast: 0.1, color: 0.1)),
-        ("Cold", Look(match: 0.5, warmth: -0.5, contrast: 0.15, color: -0.2)),
-        ("Punch", Look(match: 0.3, contrast: 0.5, color: 0.25)),
-        ("Mono", Look(match: 0.6, contrast: 0.3, color: -1)),
+        ("Film", Look(warmth: 0.2, contrast: -0.1, fade: 0.45, color: -0.12)),
+        ("Golden", Look(warmth: 0.55, contrast: 0.1, color: 0.1)),
+        ("Cold", Look(warmth: -0.5, contrast: 0.15, color: -0.2)),
+        ("Punch", Look(contrast: 0.5, color: 0.25)),
+        ("Mono", Look(contrast: 0.3, color: -1)),
     ]
 }
 
-/// One photo's part in a look: first toward the set, then the adjustments everyone gets.
+/// One photo's part in a look: first the look it copies, then the adjustments everyone gets.
 public struct Styling: Equatable, Sendable {
     public var shift: GradeShift?
     public var look: Look

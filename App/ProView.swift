@@ -8,7 +8,7 @@ struct ProView: View {
 
     private let features = [
         ("square.and.arrow.down", "Save as many sets as you want", "The free plan saves 3 a week"),
-        ("camera.filters", "Even out the looks", "Photos edited differently, saved as one look"),
+        ("camera.filters", "Save copied looks", "Give a whole set the light and color of one photo"),
         ("square.grid.3x3", "Sets that fit your feed", "Close to the look of your recent posts"),
         ("text.quote", "Caption ideas", "Written on your iPhone, where Apple Intelligence is available"),
     ]

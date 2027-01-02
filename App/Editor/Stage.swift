@@ -30,19 +30,24 @@ struct Stage: View {
             let c = set.format.crop(width: whole.width, height: whole.height, focusX: framing.x, focusY: framing.y, zoom: framing.zoom)
             let size = w / max(c.width, 1)
             let corner = CGPoint(x: (space.size.width - w) / 2, y: (space.size.height - h) / 2)
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                if let picture {
-                    let full = Image(uiImage: picture).resizable().frame(width: whole.width * size, height: whole.height * size)
-                    // What's outside the frame stays faintly visible, so it's clear what there is to move to.
-                    if isCropping { full.offset(x: corner.x - c.x * size, y: corner.y - c.y * size).opacity(live == nil ? 0.14 : 0.35) }
-                    Color.clear.frame(width: w, height: h).overlay(alignment: .topLeading) { full.offset(x: -c.x * size, y: -c.y * size) }.clipped().offset(x: corner.x, y: corner.y)
-                } else {
-                    Photo(id: id, format: set.format, side: 300).frame(width: w, height: h).offset(x: corner.x, y: corner.y)
+            let full = CGSize(width: whole.width * size, height: whole.height * size)
+            // Everything is an overlay, because a zoomed picture is bigger than the page and would move the page with it.
+            Color.clear
+                // What's outside the frame stays faintly visible, so it's clear what there is to move to.
+                .overlay(alignment: .topLeading) {
+                    if isCropping, let picture { Image(uiImage: picture).resizable().frame(width: full.width, height: full.height).offset(x: corner.x - c.x * size, y: corner.y - c.y * size).opacity(live == nil ? 0.16 : 0.35) }
                 }
-                if isCropping { Thirds(isStrong: live != nil).frame(width: w, height: h).offset(x: corner.x, y: corner.y).allowsHitTesting(false) }
-            }
-            .frame(width: space.size.width, height: space.size.height)
+                .overlay(alignment: .topLeading) {
+                    Color.clear
+                        .overlay(alignment: .topLeading) {
+                            if let picture { Image(uiImage: picture).resizable().frame(width: full.width, height: full.height).offset(x: -c.x * size, y: -c.y * size) }
+                            else { Photo(id: id, format: set.format, side: 300) }
+                        }
+                        .frame(width: w, height: h).clipped()
+                        .overlay { if isCropping { Thirds(isStrong: live != nil) } }
+                        .offset(x: corner.x, y: corner.y)
+                        .allowsHitTesting(false)
+                }
             .clipped()
             .contentShape(.rect)
             .gesture(move(CGSize(width: w, height: h), aspect: whole.width / whole.height))
@@ -151,6 +156,7 @@ struct Filmstrip: View {
             }
             .scrollIndicators(.hidden)
             .frame(height: 55)
+            .clipped() // or it runs under iPhone Duo's side bar
             .onChange(of: current, initial: true) { _, now in if let now { withAnimation { page.scrollTo(now, anchor: .center) } } }
         }
     }

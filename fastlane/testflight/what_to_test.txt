@@ -1,7 +1,8 @@
 A new set editor:
 - Arrange: drag photos around the board. Tap one, then one under "Also fits", to swap. Drag down to take one out.
 - Crop: move and zoom each photo.
-- Style: looks and rulers for the whole set. Hold a photo to compare.
+- Style: looks and rulers for the whole set. Tap Compare to see the originals.
+- Copy look, instead of "Match the edit": tap the photo you like, and drag to give its light and color to all the others.
 - Undo and redo.
 
 Also new:

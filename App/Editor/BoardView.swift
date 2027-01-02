@@ -43,7 +43,10 @@ struct BoardView: View {
                             let now = target(drag.location, left: left, top: top, fit: fit)
                             if now != state.drag?.slot { withAnimation(.snappy(duration: 0.22)) { state.drag?.slot = now } }
                         }.onEnded { _ in drop() }, including: isFixed ? .none : .all)
-                        .onTapGesture { state.selected = state.selected == id && !isFixed ? nil : id }
+                        .onTapGesture {
+                            state.selected = state.selected == id && !isFixed ? nil : id
+                            if isFixed, state.adjustment == .match || set.style.match > 0, set.leader != id { edit { $0.lead = id } }
+                        }
                         .accessibilityAction(named: "Move earlier") { move(id, by: -1) }
                         .accessibilityAction(named: "Move later") { move(id, by: 1) }
                         .accessibilityAction(named: "Take out") { takeOut(id) }
@@ -61,14 +64,20 @@ struct BoardView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: state.drag == nil)
     }
 
+    private var isMarking: Bool { self.state.adjustment == .match || self.set.style.match > 0 }
+
     private func tile(_ id: String, number: Int) -> some View {
         Photo(id: id, format: set.format, side: 420, styling: state.isComparing ? nil : model.styling(for: id, in: set), framing: model.framing(for: id, in: set))
             .overlay(alignment: .topLeading) {
                 Text(String(format: "%02d", number)).readout(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.7))
             }
-            .overlay { Rectangle().strokeBorder(Kit.signal, lineWidth: state.selected == id ? 2 : 0) }
+            .overlay(alignment: .bottom) {
+                if isFixed, set.leader == id, isMarking { Text("Copied").marking(.black).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 18).background(Kit.signal) }
+            }
+            .overlay { Rectangle().strokeBorder(Kit.signal, lineWidth: isFixed ? (isMarking && set.leader == id ? 2 : 0) : state.selected == id ? 2 : 0) }
             .contentShape(.rect)
             .accessibilityLabel("Photo \(number) of \(set.photos.count)")
+            .accessibilityValue(isFixed && isMarking && set.leader == id ? "Its look is copied" : "")
             .accessibilityAddTraits(state.selected == id ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier("tile-" + id.prefix(8))
     }
